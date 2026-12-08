@@ -160,6 +160,22 @@ func extractInt64(values map[string]interface{}, key string) (int64, bool) {
 	return 0, false
 }
 
+const (
+	defaultWorkloadBlockSize int64 = 512
+	nvmeWorkloadUnitBytes    int64 = 1000 * 512
+)
+
+func workloadLogicalBlockSize(values map[string]interface{}) int64 {
+	switch size := values["logical_block_size"].(type) {
+	case int64:
+		return size
+	case float64:
+		return int64(size)
+	default:
+		return 0
+	}
+}
+
 func parseWorkloadSnapshot(values map[string]interface{}) *workloadSnapshot {
 	snap := &workloadSnapshot{}
 
@@ -169,16 +185,9 @@ func parseWorkloadSnapshot(values map[string]interface{}) *workloadSnapshot {
 		}
 	}
 	snap.PowerOnHours, _ = extractInt64(values, "power_on_hours")
-	if v, ok := values["logical_block_size"]; ok && v != nil {
-		switch val := v.(type) {
-		case int64:
-			snap.LogicalBlockSize = val
-		case float64:
-			snap.LogicalBlockSize = int64(val)
-		}
-	}
+	snap.LogicalBlockSize = workloadLogicalBlockSize(values)
 	if snap.LogicalBlockSize == 0 {
-		snap.LogicalBlockSize = 512 // default
+		snap.LogicalBlockSize = defaultWorkloadBlockSize
 	}
 
 	// Extract all int64 SMART attributes using table-driven approach
@@ -494,14 +503,11 @@ func (sr *scrutinyRepository) computeATAWorkload(first, last *workloadSnapshot) 
 }
 
 func (sr *scrutinyRepository) computeNVMeWorkload(first, last *workloadSnapshot) (writtenBytes, readBytes int64) {
-	// NVMe data units are in units of 1000 x 512 bytes = 512,000 bytes per unit
-	const nvmeUnitBytes int64 = 512000
-
 	if last.hasDataUnitsW && first.hasDataUnitsW {
-		writtenBytes = (last.DataUnitsWritten - first.DataUnitsWritten) * nvmeUnitBytes
+		writtenBytes = (last.DataUnitsWritten - first.DataUnitsWritten) * nvmeWorkloadUnitBytes
 	}
 	if last.hasDataUnitsR && first.hasDataUnitsR {
-		readBytes = (last.DataUnitsRead - first.DataUnitsRead) * nvmeUnitBytes
+		readBytes = (last.DataUnitsRead - first.DataUnitsRead) * nvmeWorkloadUnitBytes
 	}
 
 	return writtenBytes, readBytes
@@ -532,7 +538,7 @@ func (sr *scrutinyRepository) getCumulativeWriteBytes(snap *workloadSnapshot, pr
 		}
 	case pkg.DeviceProtocolNvme:
 		if snap.hasDataUnitsW {
-			return snap.DataUnitsWritten * 512000
+			return snap.DataUnitsWritten * nvmeWorkloadUnitBytes
 		}
 	case pkg.DeviceProtocolScsi:
 		if snap.hasScsiWriteGigabytesProcessed {

@@ -103,7 +103,7 @@
                         mat-button
                         class="workload-history-trigger"
                         type="button"
-                        [attr.aria-label]="'Show command history for ' + getDeviceDisplayTitle(row)"
+                        [attr.aria-label]="'Show workload history for ' + getDeviceDisplayTitle(row)"
                         [attr.aria-pressed]="selectedDeviceId === row.device_id"
                         (click)="selectHistory(row.device_id, $event)"
                     >
@@ -131,7 +131,7 @@
                                         mat-button
                                         class="workload-history-trigger"
                                         type="button"
-                                        [attr.aria-label]="'Show command history for ' + getDeviceDisplayTitle(row)"
+                                        [attr.aria-label]="'Show workload history for ' + getDeviceDisplayTitle(row)"
                                         [attr.aria-pressed]="selectedDeviceId === row.device_id"
                                         (click)="selectHistory(row.device_id, $event)"
                                     >

@@ -1,13 +1,14 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { ApexOptions, NgApexchartsModule } from 'ng-apexcharts';
+import { FileSizePipe } from '../../shared/file-size.pipe';
 import { WorkloadService } from './workload.service';
 
-const readSeries = 'Read commands';
-const writeSeries = 'Write commands';
-const totalSeries = 'Observed total';
-const commandNumber = new Intl.NumberFormat();
-const axisNumber = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
+const directions = [
+    { key: 'read', label: 'Read', field: 'read_bytes', dash: 0 },
+    { key: 'write', label: 'Write', field: 'write_bytes', dash: 5 },
+] as const;
+type Direction = (typeof directions)[number]['key'] | 'both';
 const displayTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 @Component({
@@ -22,7 +23,8 @@ const displayTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', ti
                 --workload-chart-grid: #cbd5e1;
                 --workload-chart-read: #087c91;
                 --workload-chart-write: #665ad1;
-                --workload-chart-total: #9a610c;
+                --workload-chart-read-line: #08485d;
+                --workload-chart-write-line: #3c268b;
             }
 
             :host-context(.treo-theme-dark) {
@@ -30,7 +32,27 @@ const displayTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', ti
                 --workload-chart-grid: #475569;
                 --workload-chart-read: #40b7cf;
                 --workload-chart-write: #a097ed;
-                --workload-chart-total: #edb665;
+                --workload-chart-read-line: #9ce8f6;
+                --workload-chart-write-line: #e5dcff;
+            }
+
+            .workload-history-controls {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 0.5rem 1rem;
+            }
+
+            .workload-history-filter {
+                border: 1px solid var(--workload-chart-grid);
+                border-radius: 0.375rem;
+                padding: 0.375rem 0.625rem;
+                color: inherit;
+                background-color: inherit;
+            }
+
+            :host-context(.treo-theme-dark) .workload-history-filter {
+                color-scheme: dark;
             }
 
             .workload-history-legend {
@@ -66,8 +88,22 @@ const displayTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', ti
 
             .workload-history-key--total::before {
                 width: 0.9rem;
-                height: 3px;
-                background: var(--workload-chart-total);
+                height: 0;
+                border-top: 2px solid var(--swatch);
+                border-radius: 0;
+                background: transparent;
+            }
+
+            .workload-history-key--read.workload-history-key--total {
+                --swatch: var(--workload-chart-read-line);
+            }
+
+            .workload-history-key--write.workload-history-key--total {
+                --swatch: var(--workload-chart-write-line);
+            }
+
+            .workload-history-key--write.workload-history-key--total::before {
+                border-top-style: dashed;
             }
         `,
     ],
@@ -75,6 +111,8 @@ const displayTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', ti
 })
 export class WorkloadHistoryComponent {
     private readonly service = inject(WorkloadService);
+    private readonly fileSize = new FileSizePipe();
+    readonly direction = signal<Direction>('both');
     readonly deviceId = input.required<string>();
     readonly deviceTitle = input.required<string>();
     readonly durationKey = input.required<string>();
@@ -89,20 +127,32 @@ export class WorkloadHistoryComponent {
         const intervals = this.history.value();
         if (!intervals.length) return null;
 
-        let totalReads = 0;
-        let totalWrites = 0;
-        const reads = intervals.map((item) => item.read_commands);
-        const writes = intervals.map((item) => item.write_commands);
-        const total = intervals.map((item) => {
-            totalReads += item.read_commands ?? 0;
-            totalWrites += item.write_commands ?? 0;
-            return totalReads + totalWrites;
-        });
+        const selected = this.direction();
+        const visible = directions
+            .filter(({ key }) => selected === 'both' || key === selected)
+            .map((direction) => {
+                const values = intervals.map((interval) => interval[direction.field] ?? null);
+                let total: number | null = null;
+                const cumulative = values.map((value) => {
+                    if (value !== null) total = (total ?? 0) + value;
+                    return total;
+                });
+                return {
+                    ...direction,
+                    barName: `${direction.label} per interval`,
+                    lineName: `${direction.label} total`,
+                    values,
+                    cumulative,
+                    total: cumulative.at(-1),
+                };
+            });
+        const measured = visible.filter((item) => item.total !== null);
+        const total = measured.length ? measured.reduce((sum, item) => sum + item.total, 0) : null;
         const displaySlot = this.intervalDateFormatter(new Date(intervals[0].start), new Date(intervals.at(-1).end));
-        const axisLabels = { formatter: (count: number) => axisNumber.format(count) };
+        const axisLabels = { formatter: (bytes: number) => this.formatBytes(Math.round(bytes)) };
         const yaxis: ApexOptions['yaxis'] = [
-            { seriesName: [readSeries, writeSeries], title: { text: 'Commands per interval' }, min: 0, forceNiceScale: true, labels: axisLabels },
-            { seriesName: totalSeries, opposite: true, title: { text: 'Observed total' }, min: 0, forceNiceScale: true, labels: axisLabels },
+            { seriesName: measured.map((item) => item.barName), title: { text: 'Data per interval' }, min: 0, forceNiceScale: true, labels: axisLabels },
+            { seriesName: measured.map((item) => item.lineName), opposite: true, title: { text: 'Cumulative data' }, min: 0, forceNiceScale: true, labels: axisLabels },
         ];
         const options: ApexOptions = {
             chart: {
@@ -114,13 +164,12 @@ export class WorkloadHistoryComponent {
                 animations: { enabled: false },
             },
             series: [
-                { name: readSeries, type: 'column', data: reads },
-                { name: writeSeries, type: 'column', data: writes },
-                { name: totalSeries, type: 'line', data: total },
+                ...measured.map((item) => ({ name: item.barName, type: 'column', data: item.values })),
+                ...measured.map((item) => ({ name: item.lineName, type: 'line', data: item.cumulative })),
             ],
-            colors: ['var(--workload-chart-read)', 'var(--workload-chart-write)', 'var(--workload-chart-total)'],
-            stroke: { width: [0, 0, 3], curve: 'straight' },
-            markers: { size: [0, 0, 3] },
+            colors: [...measured.map(({ key }) => `var(--workload-chart-${key})`), ...measured.map(({ key }) => `var(--workload-chart-${key}-line)`)],
+            stroke: { width: [...measured.map(() => 0), ...measured.map(() => 3)], curve: 'straight', dashArray: [...measured.map(() => 0), ...measured.map((item) => item.dash)] },
+            markers: { size: [...measured.map(() => 0), ...measured.map(() => 3)] },
             grid: { borderColor: 'var(--workload-chart-grid)', strokeDashArray: 3 },
             plotOptions: { bar: { columnWidth: '70%' } },
             xaxis: {
@@ -157,16 +206,11 @@ export class WorkloadHistoryComponent {
                         return item ? displayTime.formatRange(new Date(item.start), new Date(item.end)) : '';
                     },
                 },
-                y: { formatter: (value) => (value == null ? 'No data' : commandNumber.format(value)) },
+                y: { formatter: (value) => this.formatBytes(value) },
             },
             legend: { show: false },
         };
-        return {
-            options,
-            totalReads: reads.some((count) => count !== null) ? totalReads : null,
-            totalWrites: writes.some((count) => count !== null) ? totalWrites : null,
-            totalCommands: totalReads + totalWrites,
-        };
+        return { options, visible, total };
     });
 
     private intervalDateFormatter(start: Date, stop: Date): Intl.DateTimeFormat {
@@ -182,7 +226,11 @@ export class WorkloadHistoryComponent {
         return new Intl.DateTimeFormat(undefined, dateOptions);
     }
 
-    formatCount(value: number): string {
-        return commandNumber.format(value);
+    changeDirection(value: string): void {
+        this.direction.set(value === 'read' || value === 'write' ? value : 'both');
+    }
+
+    formatBytes(value: number | null): string {
+        return value == null ? 'No data' : this.fileSize.transform(value, true);
     }
 }

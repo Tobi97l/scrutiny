@@ -2,13 +2,15 @@ package models
 
 import "time"
 
-// WorkloadInterval counts SMART commands observed in [Start, End).
-// A nil count means there was no usable counter difference for that direction.
+// WorkloadInterval records SMART counter differences observed in [Start, End).
+// A nil value means there was no usable difference for that counter.
 type WorkloadInterval struct {
-	Start  time.Time `json:"start"`
-	End    time.Time `json:"end"`
-	Reads  *int64    `json:"read_commands"`
-	Writes *int64    `json:"write_commands"`
+	Start      time.Time `json:"start"`
+	End        time.Time `json:"end"`
+	Reads      *int64    `json:"read_commands"`
+	Writes     *int64    `json:"write_commands"`
+	ReadBytes  *int64    `json:"read_bytes"`
+	WriteBytes *int64    `json:"write_bytes"`
 }
 
 // WorkloadInsight contains computed workload metrics for a single device

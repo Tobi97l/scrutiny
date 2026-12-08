@@ -5,42 +5,60 @@
             <div class="text-secondary break-words">{{ deviceTitle() }}</div>
         </div>
         @if (chart(); as result) {
-            <div class="text-sm">
-                <span class="text-secondary">Observed total</span>
-                <strong class="ml-2">{{ formatCount(result.totalCommands) }}</strong>
+            <div class="workload-history-controls text-sm">
+                <select
+                    #directionSelect
+                    class="workload-history-filter"
+                    aria-label="Show read or write activity"
+                    [value]="direction()"
+                    (change)="changeDirection(directionSelect.value)"
+                >
+                    <option value="both">Both</option>
+                    <option value="read">Read</option>
+                    <option value="write">Write</option>
+                </select>
+                <div>
+                    <span class="text-secondary">Observed total</span>
+                    <strong class="ml-2">{{ formatBytes(result.total) }}</strong>
+                </div>
             </div>
         }
     </div>
     @if (history.isLoading()) {
-        <p class="my-4 text-secondary" role="status">Loading command history…</p>
+        <p class="my-4 text-secondary" role="status">Loading read and write history…</p>
     } @else if (history.error()) {
-        <p class="my-4 text-warn" role="status">Could not load command history for this drive.</p>
+        <p class="my-4 text-warn" role="status">Could not load read and write history for this drive.</p>
     } @else if (chart(); as result) {
-        <ul class="workload-history-legend text-sm">
-            <li class="workload-history-key workload-history-key--read">
-                {{ result.totalReads === null ? 'No read counts' : formatCount(result.totalReads) + ' read commands' }}
-            </li>
-            <li class="workload-history-key workload-history-key--write">
-                {{ result.totalWrites === null ? 'No write counts' : formatCount(result.totalWrites) + ' write commands' }}
-            </li>
-            <li class="workload-history-key workload-history-key--total">Observed total</li>
-        </ul>
-        <apx-chart
-            [series]="result.options.series"
-            [chart]="result.options.chart"
-            [colors]="result.options.colors"
-            [stroke]="result.options.stroke"
-            [markers]="result.options.markers"
-            [grid]="result.options.grid"
-            [plotOptions]="result.options.plotOptions"
-            [xaxis]="result.options.xaxis"
-            [yaxis]="result.options.yaxis"
-            [responsive]="result.options.responsive"
-            [tooltip]="result.options.tooltip"
-            [legend]="result.options.legend"
-        ></apx-chart>
-        <p class="mt-2 mb-0 text-secondary text-sm">Changes appear in the interval when they are recorded. Gaps in the bars indicate missing comparisons.</p>
+        @if (result.total !== null) {
+            <ul class="workload-history-legend text-sm">
+                @for (item of result.visible; track item.key) {
+                    @if (item.total !== null) {
+                        <li [class]="'workload-history-key workload-history-key--' + item.key">{{ item.barName }}</li>
+                        <li [class]="'workload-history-key workload-history-key--total workload-history-key--' + item.key">{{ item.lineName }} · {{ formatBytes(item.total) }}</li>
+                    } @else {
+                        <li class="text-secondary">{{ item.label }} data unavailable</li>
+                    }
+                }
+            </ul>
+            <apx-chart
+                [series]="result.options.series"
+                [chart]="result.options.chart"
+                [colors]="result.options.colors"
+                [stroke]="result.options.stroke"
+                [markers]="result.options.markers"
+                [grid]="result.options.grid"
+                [plotOptions]="result.options.plotOptions"
+                [xaxis]="result.options.xaxis"
+                [yaxis]="result.options.yaxis"
+                [responsive]="result.options.responsive"
+                [tooltip]="result.options.tooltip"
+                [legend]="result.options.legend"
+            ></apx-chart>
+            <p class="mt-2 mb-0 text-secondary text-sm">Changes appear in the interval when they are recorded. Gaps in the bars indicate missing comparisons.</p>
+        } @else {
+            <p class="my-4 text-secondary" role="status">No data for this selection. The chart needs comparable SMART read or write volume readings.</p>
+        }
     } @else {
-        <p class="my-4 text-secondary" role="status">This period needs at least two comparable SMART command readings. The drive must report read or write command counters.</p>
+        <p class="my-4 text-secondary" role="status">This period needs at least two comparable SMART read or write volume readings.</p>
     }
 </div>

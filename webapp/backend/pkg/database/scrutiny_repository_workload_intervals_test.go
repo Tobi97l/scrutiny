@@ -16,16 +16,16 @@ import (
 func TestWorkloadCommandBucketsKeepGapsAndMeasuredZeros(t *testing.T) {
 	start := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
 	ptr := func(n int64) *int64 { return &n }
-	samples := []workloadCommandSample{
-		{at: start, reads: commandCounters{ptr(100), ptr(1000)}, writes: commandCounters{ptr(0)}},
-		{at: start.Add(5 * time.Minute), reads: commandCounters{ptr(110), ptr(2000)}, writes: commandCounters{ptr(0)}},
-		{at: start.Add(7 * time.Minute), reads: commandCounters{nil, ptr(2004)}},
-		{at: start.Add(15 * time.Minute), reads: commandCounters{nil, ptr(2)}, writes: commandCounters{ptr(5)}},
-		{at: start.Add(16 * time.Minute), reads: commandCounters{nil, ptr(9)}},
-		{at: start.Add(time.Hour), reads: commandCounters{nil, ptr(99)}},
+	samples := []workloadHistorySample{
+		{at: start, reads: workloadCounters{ptr(100), ptr(1000)}, writes: workloadCounters{ptr(0)}},
+		{at: start.Add(5 * time.Minute), reads: workloadCounters{ptr(110), ptr(2000)}, writes: workloadCounters{ptr(0)}},
+		{at: start.Add(7 * time.Minute), reads: workloadCounters{nil, ptr(2004)}},
+		{at: start.Add(15 * time.Minute), reads: workloadCounters{nil, ptr(2)}, writes: workloadCounters{ptr(5)}},
+		{at: start.Add(16 * time.Minute), reads: workloadCounters{nil, ptr(9)}},
+		{at: start.Add(time.Hour), reads: workloadCounters{nil, ptr(99)}},
 	}
 
-	bins := bucketWorkloadCommands(samples, DURATION_KEY_HOUR, start, start.Add(time.Hour))
+	bins := bucketWorkloadHistory(samples, DURATION_KEY_HOUR, start, start.Add(time.Hour), defaultWorkloadBlockSize)
 	require.Len(t, bins, 12)
 	require.Nil(t, bins[0].Reads) // First reading supplies the baseline.
 	require.Equal(t, start.Add(5*time.Minute), bins[1].Start)
@@ -38,7 +38,7 @@ func TestWorkloadCommandBucketsKeepGapsAndMeasuredZeros(t *testing.T) {
 	require.Nil(t, bins[11].Reads) // The interval end is exclusive.
 }
 
-func TestWorkloadCommandIntervals(t *testing.T) {
+func TestWorkloadHistoryIntervals(t *testing.T) {
 	stop := time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC)
 	for _, tt := range []struct {
 		key   string
@@ -53,7 +53,7 @@ func TestWorkloadCommandIntervals(t *testing.T) {
 	} {
 		t.Run(tt.key, func(t *testing.T) {
 			start := workloadHistoryStart(tt.key, stop)
-			bins := workloadCommandIntervals(tt.key, start, stop)
+			bins := workloadHistoryIntervals(tt.key, start, stop)
 			require.Len(t, bins, tt.count)
 			require.Equal(t, start, bins[0].Start)
 			require.Equal(t, tt.width, bins[0].End.Sub(start))
@@ -63,7 +63,7 @@ func TestWorkloadCommandIntervals(t *testing.T) {
 	require.Equal(t, time.February, workloadHistoryStart(DURATION_KEY_MONTH, stop).Month())
 }
 
-func TestWorkloadCommandHistory_Integration(t *testing.T) {
+func TestWorkloadHistory_Integration(t *testing.T) {
 	ResetMigrationGuardForTests()
 	repo := newSharedWWNIntegrationRepository(t, integrationInfluxHost(t))
 	ctx := context.Background()
@@ -86,7 +86,7 @@ func TestWorkloadCommandHistory_Integration(t *testing.T) {
 		}
 		return influxdb2.NewPoint("smart", tags, map[string]interface{}{
 			"attr.host_reads.value": reads, "attr.host_writes.value": writes,
-			"attr.data_units_read.value": reads, "attr.data_units_written.value": writes,
+			"attr.data_units_read.value": reads * 4, "attr.data_units_written.value": writes * 3,
 		}, at)
 	}
 	require.NoError(t, repo.influxWriteApi.WritePoint(ctx,
@@ -99,7 +99,7 @@ func TestWorkloadCommandHistory_Integration(t *testing.T) {
 
 	summary, err := repo.GetWorkloadInsights(ctx, DURATION_KEY_HOUR)
 	require.NoError(t, err)
-	require.Equal(t, int64(20*512000), summary[id].TotalReadBytes)
+	require.Equal(t, 20*4*nvmeWorkloadUnitBytes, summary[id].TotalReadBytes)
 
 	for _, tt := range []struct {
 		key        string
@@ -116,17 +116,57 @@ func TestWorkloadCommandHistory_Integration(t *testing.T) {
 		t.Run(tt.key, func(t *testing.T) {
 			history, err := repo.GetWorkloadHistory(ctx, id, tt.key)
 			require.NoError(t, err)
-			var reads, writes int64
-			for _, interval := range history {
-				if interval.Reads != nil {
-					reads += *interval.Reads
-				}
-				if interval.Writes != nil {
-					writes += *interval.Writes
-				}
-			}
-			require.Equal(t, tt.readCount, reads)
-			require.Equal(t, tt.writeCount, writes)
+			require.Equal(t, [4]int64{tt.readCount, tt.writeCount, tt.readCount * 4 * nvmeWorkloadUnitBytes, tt.writeCount * 3 * nvmeWorkloadUnitBytes}, workloadHistoryTotals(history))
 		})
 	}
+
+	for _, tt := range []struct {
+		protocol string
+		fields   func(read, write int64) map[string]interface{}
+		unit     int64
+	}{
+		{pkg.DeviceProtocolAta, func(read, write int64) map[string]interface{} {
+			return map[string]interface{}{"logical_block_size": int64(4096), "attr.242.raw_value": read, "attr.devstat_1_24.value": write}
+		}, 4096},
+		{pkg.DeviceProtocolScsi, func(read, write int64) map[string]interface{} {
+			return map[string]interface{}{"attr.read_gigabytes_processed.value": read, "attr.write_gigabytes_processed.value": write}
+		}, 1},
+	} {
+		t.Run(tt.protocol, func(t *testing.T) {
+			deviceID := id + tt.protocol
+			drive := models.Device{DeviceID: deviceID, WWN: deviceID, DeviceProtocol: tt.protocol}
+			require.NoError(t, repo.gormClient.Create(&drive).Error)
+			t.Cleanup(func() { _ = repo.deleteDeviceInfluxHistory(context.Background(), &drive, true) })
+			tags := map[string]string{"device_id": deviceID, "device_wwn": deviceID}
+			require.NoError(t, repo.influxWriteApi.WritePoint(ctx,
+				influxdb2.NewPoint("smart", tags, tt.fields(1000, 100), now.Add(-15*time.Minute)),
+				influxdb2.NewPoint("smart", tags, tt.fields(1250, 100), now.Add(-5*time.Minute)),
+			))
+			history, err := repo.GetWorkloadHistory(ctx, deviceID, DURATION_KEY_HOUR)
+			require.NoError(t, err)
+			require.Equal(t, [4]int64{0, 0, 250 * tt.unit, 0}, workloadHistoryTotals(history))
+			require.True(t, containsMeasuredZeroWrite(history), "a measured zero must be returned as a value")
+		})
+	}
+}
+
+func workloadHistoryTotals(history []models.WorkloadInterval) [4]int64 {
+	var totals [4]int64
+	for _, interval := range history {
+		for i, value := range []*int64{interval.Reads, interval.Writes, interval.ReadBytes, interval.WriteBytes} {
+			if value != nil {
+				totals[i] += *value
+			}
+		}
+	}
+	return totals
+}
+
+func containsMeasuredZeroWrite(history []models.WorkloadInterval) bool {
+	for _, interval := range history {
+		if interval.WriteBytes != nil && *interval.WriteBytes == 0 {
+			return true
+		}
+	}
+	return false
 }

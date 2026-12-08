@@ -54,6 +54,8 @@ export interface WorkloadInterval {
     end: string;
     read_commands: number | null;
     write_commands: number | null;
+    read_bytes: number | null;
+    write_bytes: number | null;
 }
 
 export interface WorkloadHistoryResponse {

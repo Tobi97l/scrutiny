@@ -326,8 +326,8 @@ paths:
   /api/device/{id}/workload:
     get:
       tags: [Devices]
-      summary: Get read and write command history for a device
-      description: Counts are derived from differences between stored SMART command counters. Each difference is assigned to the interval of the later reading.
+      summary: Get read and write history for a device
+      description: Transfers and command counts are derived from differences between stored SMART counters. Each difference is assigned to the interval of the later reading.
       parameters:
         - $ref: "#/components/parameters/DeviceId"
         - $ref: "#/components/parameters/WorkloadDurationKey"
@@ -350,7 +350,7 @@ paths:
                         type: array
                         items:
                           type: object
-                          required: [start, end, read_commands, write_commands]
+                          required: [start, end, read_commands, write_commands, read_bytes, write_bytes]
                           properties:
                             start:
                               type: string
@@ -370,6 +370,16 @@ paths:
                               format: int64
                               nullable: true
                               description: Write commands observed, or null when no write difference is available.
+                            read_bytes:
+                              type: integer
+                              format: int64
+                              nullable: true
+                              description: Bytes read, or null when no read transfer difference is available.
+                            write_bytes:
+                              type: integer
+                              format: int64
+                              nullable: true
+                              description: Bytes written, or null when no write transfer difference is available.
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
