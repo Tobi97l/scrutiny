@@ -108,7 +108,7 @@ type DeviceRepo interface {
 	// GetWorkloadInsights computes workload metrics (daily rates, intensity, endurance, spikes)
 	// from existing SMART attribute history for all devices.
 	GetWorkloadInsights(ctx context.Context, durationKey string) (map[string]*models.WorkloadInsight, error)
-	GetWorkloadHistory(ctx context.Context, deviceID, durationKey string) ([]models.WorkloadInterval, error)
+	GetWorkloadHistory(ctx context.Context, deviceID, durationKey string, detail *models.WorkloadHistoryRange) ([]models.WorkloadInterval, error)
 
 	// GetAvailableInfluxDBBuckets returns a list of bucket names available in InfluxDB.
 	// This is used for diagnostics to verify required buckets exist.

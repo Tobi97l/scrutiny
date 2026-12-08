@@ -114,7 +114,7 @@ func TestWorkloadHistory_Integration(t *testing.T) {
 		{DURATION_KEY_FOREVER, 220, 81},
 	} {
 		t.Run(tt.key, func(t *testing.T) {
-			history, err := repo.GetWorkloadHistory(ctx, id, tt.key)
+			history, err := repo.GetWorkloadHistory(ctx, id, tt.key, nil)
 			require.NoError(t, err)
 			require.Equal(t, [4]int64{tt.readCount, tt.writeCount, tt.readCount * 4 * nvmeWorkloadUnitBytes, tt.writeCount * 3 * nvmeWorkloadUnitBytes}, workloadHistoryTotals(history))
 		})
@@ -142,12 +142,49 @@ func TestWorkloadHistory_Integration(t *testing.T) {
 				influxdb2.NewPoint("smart", tags, tt.fields(1000, 100), now.Add(-15*time.Minute)),
 				influxdb2.NewPoint("smart", tags, tt.fields(1250, 100), now.Add(-5*time.Minute)),
 			))
-			history, err := repo.GetWorkloadHistory(ctx, deviceID, DURATION_KEY_HOUR)
+			history, err := repo.GetWorkloadHistory(ctx, deviceID, DURATION_KEY_HOUR, nil)
 			require.NoError(t, err)
 			require.Equal(t, [4]int64{0, 0, 250 * tt.unit, 0}, workloadHistoryTotals(history))
 			require.True(t, containsMeasuredZeroWrite(history), "a measured zero must be returned as a value")
 		})
 	}
+
+	t.Run("historical bars use exact bounds and the parent baseline", func(t *testing.T) {
+		baseline := now.Add(-7 * 24 * time.Hour)
+		dayStart := now.Add(-4 * 24 * time.Hour)
+		dayEnd := dayStart.Add(24 * time.Hour)
+		hourStart := dayStart.Add(2 * time.Hour)
+		hourEnd := hourStart.Add(time.Hour)
+		require.NoError(t, repo.influxWriteApi.WritePoint(ctx,
+			point(dayStart.Add(-25*time.Minute), false, 100, 50),
+			point(dayStart.Add(-5*time.Minute), true, 104, 55),
+			point(dayStart, true, 107, 55),
+			point(hourStart, true, 109, 56),
+			point(hourStart.Add(7*time.Minute), true, 110, 56),
+			point(hourEnd, true, 115, 57),
+			point(dayEnd, true, 120, 58),
+		))
+
+		assertDetail := func(key string, start, end time.Time, count int, reads, writes int64) {
+			t.Helper()
+			detail := &models.WorkloadHistoryRange{Start: start, End: end, BaselineStart: baseline}
+			intervals, err := repo.GetWorkloadHistory(ctx, id, key, detail)
+			require.NoError(t, err)
+			require.Len(t, intervals, count)
+			require.Equal(t, start, intervals[0].Start)
+			require.Equal(t, end, intervals[count-1].End)
+			require.NotNil(t, intervals[0].ReadBytes, "the baseline must preserve the first subinterval")
+			require.Equal(t, [4]int64{reads, writes, reads * 4 * nvmeWorkloadUnitBytes, writes * 3 * nvmeWorkloadUnitBytes}, workloadHistoryTotals(intervals))
+		}
+		assertDetail(DURATION_KEY_DAY, dayStart, dayEnd, 24, 11, 2)
+		assertDetail(DURATION_KEY_HOUR, hourStart, hourEnd, 12, 3, 1)
+
+		oldStart := now.AddDate(-11, 0, -1)
+		archivedDetail := &models.WorkloadHistoryRange{Start: oldStart, End: oldStart.AddDate(1, 0, 0), BaselineStart: oldStart}
+		history, err := repo.GetWorkloadHistory(ctx, id, DURATION_KEY_YEAR, archivedDetail)
+		require.NoError(t, err)
+		require.Empty(t, history, "yearly snapshots cannot supply monthly detail")
+	})
 }
 
 func workloadHistoryTotals(history []models.WorkloadInterval) [4]int64 {

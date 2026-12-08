@@ -83,7 +83,7 @@ func (previous *workloadCounters) advance(current workloadCounters, multiplier i
 	return nil
 }
 
-func (sr *scrutinyRepository) GetWorkloadHistory(ctx context.Context, deviceID, durationKey string) ([]models.WorkloadInterval, error) {
+func (sr *scrutinyRepository) GetWorkloadHistory(ctx context.Context, deviceID, durationKey string, detail *models.WorkloadHistoryRange) ([]models.WorkloadInterval, error) {
 	device, predicate, err := sr.deviceHistoryFilter(ctx, deviceID)
 	if err != nil {
 		return nil, err
@@ -94,7 +94,15 @@ func (sr *scrutinyRepository) GetWorkloadHistory(ctx context.Context, deviceID, 
 	}
 	now := time.Now().UTC()
 	start := workloadHistoryStart(durationKey, now)
-	query := sr.buildWorkloadHistoryQuery(durationKey, start, now, predicate, fields)
+	end, queryStart := now, start
+	if detail != nil {
+		start, end, queryStart = detail.Start, detail.End, detail.BaselineStart
+	}
+	buckets := workloadHistoryBuckets(durationKey, queryStart, end, now, detail != nil)
+	if len(buckets) == 0 {
+		return []models.WorkloadInterval{}, nil
+	}
+	query := sr.buildWorkloadHistoryQuery(buckets, predicate, fields)
 	result, err := sr.influxQueryApi.Query(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("querying workload history: %w", err)
@@ -127,7 +135,7 @@ func (sr *scrutinyRepository) GetWorkloadHistory(ctx context.Context, deviceID, 
 		samples = append(samples, sample)
 	}
 	sort.Slice(samples, func(i, j int) bool { return samples[i].at.Before(samples[j].at) })
-	return bucketWorkloadHistory(samples, durationKey, start, now, fields.bytesPerUnit), nil
+	return bucketWorkloadHistory(samples, durationKey, start, end, fields.bytesPerUnit), nil
 }
 
 func mergeWorkloadCounters(counters *workloadCounters, fields []string, values map[string]interface{}, tagged bool) {
@@ -138,7 +146,45 @@ func mergeWorkloadCounters(counters *workloadCounters, fields []string, values m
 	}
 }
 
-func (sr *scrutinyRepository) buildWorkloadHistoryQuery(durationKey string, start, now time.Time, predicate string, fields workloadHistoryFields) string {
+type workloadHistoryBucket struct {
+	key        string
+	start, end time.Time
+}
+
+func workloadHistoryBuckets(durationKey string, start, end, now time.Time, detail bool) []workloadHistoryBucket {
+	if detail && durationKey != DURATION_KEY_YEAR {
+		// Daily and finer detail needs raw readings. Archive snapshots cannot
+		// recover the activity within an individual week or month.
+		return []workloadHistoryBucket{{key: DURATION_KEY_WEEK, start: start, end: end}}
+	}
+
+	// Use today's retention cutoffs, even when the displayed interval is in the past.
+	var buckets []workloadHistoryBucket
+	tierEnd := now
+	for _, key := range []string{DURATION_KEY_WEEK, DURATION_KEY_MONTH, DURATION_KEY_YEAR, DURATION_KEY_FOREVER} {
+		if detail && key == DURATION_KEY_FOREVER {
+			break // Yearly archives cannot supply monthly detail.
+		}
+		tierStart := workloadHistoryStart(key, now)
+		if tierStart.IsZero() {
+			tierStart = time.Unix(0, 0).UTC()
+		}
+		from, to := tierStart, tierEnd
+		if from.Before(start) {
+			from = start
+		}
+		if to.After(end) {
+			to = end
+		}
+		if from.Before(to) {
+			buckets = append(buckets, workloadHistoryBucket{key: key, start: from, end: to})
+		}
+		tierEnd = tierStart
+	}
+	return buckets
+}
+
+func (sr *scrutinyRepository) buildWorkloadHistoryQuery(buckets []workloadHistoryBucket, predicate string, fields workloadHistoryFields) string {
 	var fieldFilters []string
 	for _, direction := range [][]string{fields.reads, fields.writes, fields.readVolume, fields.writeVolume} {
 		for _, field := range direction {
@@ -148,26 +194,14 @@ func (sr *scrutinyRepository) buildWorkloadHistoryQuery(durationKey string, star
 	if fields.logicalSectors {
 		fieldFilters = append(fieldFilters, `r._field == "logical_block_size"`)
 	}
-	query := []string{
-		`import "influxdata/influxdb/schema"`,
-		fmt.Sprintf(`option now = () => time(v: %q)`, now.Format(time.RFC3339Nano)),
-	}
-	keys := sr.lookupNestedDurationKeys(durationKey)
-	sources := make([]string, 0, len(keys))
-	for i, key := range keys {
-		bounds := sr.lookupDuration(key)
-		if i == len(keys)-1 {
-			if start.IsZero() {
-				bounds[0] = "0" // All includes the entire retained yearly bucket.
-			} else {
-				bounds[0] = fmt.Sprintf(`time(v: %q)`, start.Format(time.RFC3339Nano))
-			}
-		}
-		name := key + "Data"
+	query := []string{`import "influxdata/influxdb/schema"`}
+	sources := make([]string, 0, len(buckets))
+	for _, bucket := range buckets {
+		name := bucket.key + "Data"
 		sources = append(sources, name)
 		query = append(query,
-			fmt.Sprintf("%s = from(bucket: %q)", name, sr.lookupBucketName(key)),
-			fmt.Sprintf("|> range(start: %s, stop: %s)", bounds[0], bounds[1]),
+			fmt.Sprintf("%s = from(bucket: %q)", name, sr.lookupBucketName(bucket.key)),
+			fmt.Sprintf(`|> range(start: time(v: %q), stop: time(v: %q))`, bucket.start.Format(time.RFC3339Nano), bucket.end.Format(time.RFC3339Nano)),
 			`|> filter(fn: (r) => r._measurement == "smart")`,
 			"|> filter(fn: (r) => "+predicate+")",
 			"|> filter(fn: (r) => "+strings.Join(fieldFilters, " or ")+")",
@@ -215,7 +249,17 @@ func bucketWorkloadHistory(samples []workloadHistorySample, durationKey string, 
 	var index int
 	hasDifference := false
 	for _, sample := range samples {
-		if sample.at.Before(start) || !sample.at.Before(stop) {
+		if !sample.at.Before(stop) {
+			break
+		}
+		if sample.logicalBlockSize > 0 {
+			bytesPerUnit = sample.logicalBlockSize
+		}
+		readDelta := reads.advance(sample.reads, 1)
+		writeDelta := writes.advance(sample.writes, 1)
+		readBytesDelta := readVolume.advance(sample.readVolume, bytesPerUnit)
+		writeBytesDelta := writeVolume.advance(sample.writeVolume, bytesPerUnit)
+		if sample.at.Before(start) {
 			continue
 		}
 		for !sample.at.Before(bins[index].End) {
@@ -224,13 +268,10 @@ func bucketWorkloadHistory(samples []workloadHistorySample, durationKey string, 
 		// The collection timestamp is the point at which the delta is observed.
 		// Empty intervals are left unknown, including when a delta spans them.
 		bin := &bins[index]
-		if sample.logicalBlockSize > 0 {
-			bytesPerUnit = sample.logicalBlockSize
-		}
-		addWorkloadDelta(&bin.Reads, reads.advance(sample.reads, 1))
-		addWorkloadDelta(&bin.Writes, writes.advance(sample.writes, 1))
-		addWorkloadDelta(&bin.ReadBytes, readVolume.advance(sample.readVolume, bytesPerUnit))
-		addWorkloadDelta(&bin.WriteBytes, writeVolume.advance(sample.writeVolume, bytesPerUnit))
+		addWorkloadDelta(&bin.Reads, readDelta)
+		addWorkloadDelta(&bin.Writes, writeDelta)
+		addWorkloadDelta(&bin.ReadBytes, readBytesDelta)
+		addWorkloadDelta(&bin.WriteBytes, writeBytesDelta)
 		hasDifference = hasDifference || bin.Reads != nil || bin.Writes != nil || bin.ReadBytes != nil || bin.WriteBytes != nil
 	}
 	if !hasDifference {

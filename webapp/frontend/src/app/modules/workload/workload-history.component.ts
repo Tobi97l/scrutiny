@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { ApexOptions, NgApexchartsModule } from 'ng-apexcharts';
+import { WorkloadHistoryRange, WorkloadTimeRange } from 'app/core/models/workload-insight-model';
 import { FileSizePipe } from '../../shared/file-size.pipe';
 import { WorkloadService } from './workload.service';
 
@@ -9,7 +10,25 @@ const directions = [
     { key: 'write', label: 'Write', field: 'write_bytes', dash: 5 },
 ] as const;
 type Direction = (typeof directions)[number]['key'] | 'both';
+type DetailDuration = 'hour' | 'day' | 'month' | 'year';
+interface WorkloadDetail {
+    durationKey: DetailDuration;
+    range: WorkloadHistoryRange;
+}
+
+const minute = 60_000;
+const hour = 60 * minute;
+const day = 24 * hour;
 const displayTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+function detailDuration(interval: WorkloadTimeRange): DetailDuration | null {
+    const span = Date.parse(interval.end) - Date.parse(interval.start);
+    if (span > 31 * day) return 'year';
+    if (span > day) return 'month';
+    if (span > hour) return 'day';
+    if (span > 5 * minute) return 'hour';
+    return null;
+}
 
 @Component({
     selector: 'workload-history',
@@ -53,6 +72,22 @@ const displayTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', ti
 
             :host-context(.treo-theme-dark) .workload-history-filter {
                 color-scheme: dark;
+            }
+
+            .workload-history-navigation {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 0.5rem 1rem;
+                margin-bottom: 1rem;
+            }
+
+            .workload-history-back {
+                cursor: pointer;
+            }
+
+            :host ::ng-deep .workload-history-drillable .apexcharts-bar-area {
+                cursor: pointer;
             }
 
             .workload-history-legend {
@@ -117,14 +152,28 @@ export class WorkloadHistoryComponent {
     readonly deviceTitle = input.required<string>();
     readonly durationKey = input.required<string>();
 
-    readonly history = rxResource({
+    private readonly detailStack = linkedSignal({
+        source: () => ({ deviceId: this.deviceId(), durationKey: this.durationKey() }),
+        computation: (): WorkloadDetail[] => [],
+    });
+    readonly detail = computed(() => this.detailStack().at(-1));
+    private readonly overviewHistory = rxResource({
         params: () => ({ deviceId: this.deviceId(), durationKey: this.durationKey() }),
         stream: ({ params }) => this.service.getWorkloadHistory(params.deviceId, params.durationKey),
     });
+    private readonly detailHistory = rxResource({
+        params: () => {
+            const detail = this.detail();
+            return detail ? { deviceId: this.deviceId(), detail } : undefined;
+        },
+        stream: ({ params }) => this.service.getWorkloadHistory(params.deviceId, params.detail.durationKey, params.detail.range),
+    });
+    readonly history = computed(() => (this.detail() ? this.detailHistory : this.overviewHistory));
 
     readonly chart = computed(() => {
-        if (!this.history.hasValue()) return null;
-        const intervals = this.history.value();
+        const history = this.history();
+        if (!history.hasValue()) return null;
+        const intervals = history.value();
         if (!intervals.length) return null;
 
         const selected = this.direction();
@@ -148,6 +197,7 @@ export class WorkloadHistoryComponent {
             });
         const measured = visible.filter((item) => item.total !== null);
         const total = measured.length ? measured.reduce((sum, item) => sum + item.total, 0) : null;
+        const openable = intervals.filter((interval) => detailDuration(interval) !== null);
         const displaySlot = this.intervalDateFormatter(new Date(intervals[0].start), new Date(intervals.at(-1).end));
         const axisLabels = { formatter: (bytes: number) => this.formatBytes(Math.round(bytes)) };
         const yaxis: ApexOptions['yaxis'] = [
@@ -162,6 +212,14 @@ export class WorkloadHistoryComponent {
                 toolbar: { show: false },
                 zoom: { enabled: false },
                 animations: { enabled: false },
+                events: {
+                    dataPointSelection: (_, _chart, point) => {
+                        if (point && point.seriesIndex >= 0 && point.seriesIndex < measured.length) {
+                            const interval = intervals[point.dataPointIndex];
+                            if (interval) this.openInterval(interval);
+                        }
+                    },
+                },
             },
             series: [
                 ...measured.map((item) => ({ name: item.barName, type: 'column', data: item.values })),
@@ -203,18 +261,18 @@ export class WorkloadHistoryComponent {
                 x: {
                     formatter: (_, { dataPointIndex }) => {
                         const item = intervals[dataPointIndex];
-                        return item ? displayTime.formatRange(new Date(item.start), new Date(item.end)) : '';
+                        return item ? this.formatRange(item) : '';
                     },
                 },
                 y: { formatter: (value) => this.formatBytes(value) },
             },
             legend: { show: false },
         };
-        return { options, visible, total };
+        return { options, visible, total, openable };
     });
 
     private intervalDateFormatter(start: Date, stop: Date): Intl.DateTimeFormat {
-        const days = (stop.getTime() - start.getTime()) / 86_400_000;
+        const days = (stop.getTime() - start.getTime()) / day;
         const dateOptions: Intl.DateTimeFormatOptions =
             days <= 1
                 ? { hour: '2-digit', minute: '2-digit' }
@@ -228,6 +286,27 @@ export class WorkloadHistoryComponent {
 
     changeDirection(value: string): void {
         this.direction.set(value === 'read' || value === 'write' ? value : 'both');
+    }
+
+    openSelectedInterval(start: string): void {
+        const interval = this.chart()?.openable.find((item) => item.start === start);
+        if (interval) this.openInterval(interval);
+    }
+
+    private openInterval(interval: WorkloadTimeRange): void {
+        const durationKey = detailDuration(interval);
+        const baseline = this.overviewHistory.value()?.[0]?.start;
+        if (!durationKey || !baseline) return;
+        const { start, end } = interval;
+        this.detailStack.update((stack) => [...stack, { durationKey, range: { start, end, baseline_start: baseline } }]);
+    }
+
+    back(): void {
+        this.detailStack.update((stack) => stack.slice(0, -1));
+    }
+
+    formatRange(interval: WorkloadTimeRange): string {
+        return displayTime.formatRange(new Date(interval.start), new Date(interval.end));
     }
 
     formatBytes(value: number | null): string {

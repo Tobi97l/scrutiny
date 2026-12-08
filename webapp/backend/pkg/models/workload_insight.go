@@ -2,6 +2,14 @@ package models
 
 import "time"
 
+// WorkloadHistoryRange selects a historical bar. Earlier readings within the
+// baseline range seed the counters without adding to the displayed totals.
+type WorkloadHistoryRange struct {
+	Start         time.Time
+	End           time.Time
+	BaselineStart time.Time
+}
+
 // WorkloadInterval records SMART counter differences observed in [Start, End).
 // A nil value means there was no usable difference for that counter.
 type WorkloadInterval struct {

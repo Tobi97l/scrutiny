@@ -24,9 +24,15 @@
             </div>
         }
     </div>
-    @if (history.isLoading()) {
+    @if (detail(); as activeDetail) {
+        <div class="workload-history-navigation text-sm">
+            <button type="button" class="workload-history-filter workload-history-back" (click)="back()">‹ Back</button>
+            <span class="text-secondary" aria-live="polite">{{ formatRange(activeDetail.range) }}</span>
+        </div>
+    }
+    @if (history().isLoading()) {
         <p class="my-4 text-secondary" role="status">Loading read and write history…</p>
-    } @else if (history.error()) {
+    } @else if (history().error()) {
         <p class="my-4 text-warn" role="status">Could not load read and write history for this drive.</p>
     } @else if (chart(); as result) {
         @if (result.total !== null) {
@@ -41,6 +47,7 @@
                 }
             </ul>
             <apx-chart
+                [class.workload-history-drillable]="result.openable.length > 0"
                 [series]="result.options.series"
                 [chart]="result.options.chart"
                 [colors]="result.options.colors"
@@ -54,10 +61,23 @@
                 [tooltip]="result.options.tooltip"
                 [legend]="result.options.legend"
             ></apx-chart>
+            @if (result.openable.length) {
+                <div class="workload-history-navigation mt-2 text-sm">
+                    <span class="text-secondary">Select a bar for a closer look.</span>
+                    <select #intervalSelect class="workload-history-filter" aria-label="Open time interval" (change)="openSelectedInterval(intervalSelect.value)">
+                        <option value="" selected disabled>Open interval</option>
+                        @for (interval of result.openable; track interval.start) {
+                            <option [value]="interval.start">{{ formatRange(interval) }}</option>
+                        }
+                    </select>
+                </div>
+            }
             <p class="mt-2 mb-0 text-secondary text-sm">Changes appear in the interval when they are recorded. Gaps in the bars indicate missing comparisons.</p>
         } @else {
             <p class="my-4 text-secondary" role="status">No data for this selection. The chart needs comparable SMART read or write volume readings.</p>
         }
+    } @else if (detail()) {
+        <p class="my-4 text-secondary" role="status">No finer readings are available in this interval. Older SMART history may be stored at a coarser resolution.</p>
     } @else {
         <p class="my-4 text-secondary" role="status">This period needs at least two comparable SMART read or write volume readings.</p>
     }

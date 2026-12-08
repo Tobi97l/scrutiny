@@ -49,9 +49,16 @@ export interface WorkloadResponseWrapper {
     };
 }
 
-export interface WorkloadInterval {
+export interface WorkloadTimeRange {
     start: string;
     end: string;
+}
+
+export interface WorkloadHistoryRange extends WorkloadTimeRange {
+    baseline_start: string;
+}
+
+export interface WorkloadInterval extends WorkloadTimeRange {
     read_commands: number | null;
     write_commands: number | null;
     read_bytes: number | null;

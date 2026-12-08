@@ -331,6 +331,24 @@ paths:
       parameters:
         - $ref: "#/components/parameters/DeviceId"
         - $ref: "#/components/parameters/WorkloadDurationKey"
+        - in: query
+          name: start
+          description: Inclusive start of a historical interval. Supply with end and select hour, day, month, or year for the detail resolution.
+          schema:
+            type: string
+            format: date-time
+        - in: query
+          name: end
+          description: Exclusive end of a historical interval. The span must fit within the requested duration.
+          schema:
+            type: string
+            format: date-time
+        - in: query
+          name: baseline_start
+          description: Earliest timestamp usable to seed historical counter differences. Defaults to start. Earlier readings do not appear in the detail intervals.
+          schema:
+            type: string
+            format: date-time
       responses:
         "200":
           description: Ordered intervals, or an empty array when there are no comparable readings

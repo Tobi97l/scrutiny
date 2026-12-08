@@ -738,18 +738,18 @@ func (mr *MockDeviceRepoMockRecorder) GetTemperatureNotificationHistory(ctx, dev
 }
 
 // GetWorkloadHistory mocks base method.
-func (m *MockDeviceRepo) GetWorkloadHistory(ctx context.Context, deviceID, durationKey string) ([]models.WorkloadInterval, error) {
+func (m *MockDeviceRepo) GetWorkloadHistory(ctx context.Context, deviceID, durationKey string, detail *models.WorkloadHistoryRange) ([]models.WorkloadInterval, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetWorkloadHistory", ctx, deviceID, durationKey)
+	ret := m.ctrl.Call(m, "GetWorkloadHistory", ctx, deviceID, durationKey, detail)
 	ret0, _ := ret[0].([]models.WorkloadInterval)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // GetWorkloadHistory indicates an expected call of GetWorkloadHistory.
-func (mr *MockDeviceRepoMockRecorder) GetWorkloadHistory(ctx, deviceID, durationKey interface{}) *gomock.Call {
+func (mr *MockDeviceRepoMockRecorder) GetWorkloadHistory(ctx, deviceID, durationKey, detail interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetWorkloadHistory", reflect.TypeOf((*MockDeviceRepo)(nil).GetWorkloadHistory), ctx, deviceID, durationKey)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetWorkloadHistory", reflect.TypeOf((*MockDeviceRepo)(nil).GetWorkloadHistory), ctx, deviceID, durationKey, detail)
 }
 
 // GetWorkloadInsights mocks base method.
