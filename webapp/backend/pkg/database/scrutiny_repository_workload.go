@@ -66,8 +66,12 @@ func (sr *scrutinyRepository) GetWorkloadInsights(ctx context.Context, durationK
 	}
 
 	// Compute insights per device. Query results are keyed by device_id.
+	minimumSpan := time.Hour
+	if durationKey == DURATION_KEY_HOUR {
+		minimumSpan = time.Nanosecond
+	}
 	for _, insight := range insights {
-		sr.populateWorkloadInsight(insight, devices, deviceProtocols, firstPoints, lastPoints, recentPoints)
+		sr.populateWorkloadInsight(insight, devices, deviceProtocols, firstPoints, lastPoints, recentPoints, minimumSpan)
 	}
 
 	return insights, nil
@@ -81,6 +85,7 @@ func (sr *scrutinyRepository) populateWorkloadInsight(
 	deviceProtocols map[string]string,
 	firstPoints, lastPoints map[string]*workloadSnapshot,
 	recentPoints map[string][]*workloadSnapshot,
+	minimumSpan time.Duration,
 ) {
 	deviceID := insight.DeviceID
 
@@ -90,7 +95,7 @@ func (sr *scrutinyRepository) populateWorkloadInsight(
 		return
 	}
 
-	sr.computeWorkloadInsight(insight, first, last, deviceProtocols[deviceID], maxTBWForDevice(devices, deviceID))
+	sr.computeWorkloadInsight(insight, first, last, deviceProtocols[deviceID], maxTBWForDevice(devices, deviceID), minimumSpan)
 
 	// Spike detection
 	if recent, ok := recentPoints[deviceID]; ok && len(recent) >= 2 {
@@ -414,13 +419,13 @@ func (sr *scrutinyRepository) buildWorkloadRecentQuery() string {
 	}, "\n")
 }
 
-func (sr *scrutinyRepository) computeWorkloadInsight(insight *models.WorkloadInsight, first, last *workloadSnapshot, protocol string, maxTBW *float64) {
+func (sr *scrutinyRepository) computeWorkloadInsight(insight *models.WorkloadInsight, first, last *workloadSnapshot, protocol string, maxTBW *float64, minimumSpan time.Duration) {
 	timeSpan := last.Time.Sub(first.Time)
 	timeSpanHours := timeSpan.Hours()
 	insight.TimeSpanHours = timeSpanHours
 	insight.DataPoints = 2
 
-	if timeSpanHours < 1 {
+	if timeSpan < minimumSpan {
 		insight.Intensity = "unknown"
 		sr.computeEndurance(insight, last, protocol, 0, maxTBW)
 		return

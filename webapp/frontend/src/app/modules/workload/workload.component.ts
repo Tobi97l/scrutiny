@@ -1,6 +1,19 @@
-import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, OnDestroy, OnInit, QueryList, ViewChildren, ViewEncapsulation, inject } from '@angular/core';
-import { Subject } from 'rxjs';
-import { takeUntil } from 'rxjs/operators';
+import {
+    AfterViewInit,
+    ChangeDetectionStrategy,
+    ChangeDetectorRef,
+    Component,
+    ElementRef,
+    OnDestroy,
+    OnInit,
+    QueryList,
+    ViewChildren,
+    ViewEncapsulation,
+    inject,
+    viewChild,
+} from '@angular/core';
+import { EMPTY, Subject } from 'rxjs';
+import { catchError, switchMap, takeUntil } from 'rxjs/operators';
 import { WorkloadService } from 'app/modules/workload/workload.service';
 import { WorkloadInsightModel } from 'app/core/models/workload-insight-model';
 import { AppConfig } from 'app/core/config/app.config';
@@ -27,6 +40,8 @@ import { NgClass, DecimalPipe, KeyValuePipe } from '@angular/common';
 import { MatProgressBar } from '@angular/material/progress-bar';
 import { MatTooltip } from '@angular/material/tooltip';
 import { FileSizePipe } from '../../shared/file-size.pipe';
+import { MatButton } from '@angular/material/button';
+import { WorkloadHistoryComponent } from './workload-history.component';
 
 @Component({
     selector: 'workload',
@@ -37,6 +52,7 @@ import { FileSizePipe } from '../../shared/file-size.pipe';
     imports: [
         MatButtonToggleGroup,
         MatButtonToggle,
+        MatButton,
         MatIcon,
         NgClass,
         MatProgressBar,
@@ -56,6 +72,7 @@ import { FileSizePipe } from '../../shared/file-size.pipe';
         DecimalPipe,
         FileSizePipe,
         KeyValuePipe,
+        WorkloadHistoryComponent,
     ],
 })
 export class WorkloadComponent implements OnInit, AfterViewInit, OnDestroy {
@@ -68,6 +85,8 @@ export class WorkloadComponent implements OnInit, AfterViewInit, OnDestroy {
     workloadData: Record<string, WorkloadInsightModel>;
     config: AppConfig;
     durationKey = 'week';
+    durationFailed = false;
+    selectedDeviceId: string | null = null;
     hostGroups: { [hostId: string]: WorkloadInsightModel[] } = {};
     hostDataSources: { [hostId: string]: MatTableDataSource<WorkloadInsightModel> } = {};
     displayedColumns: string[] = ['device_wwn', 'device_protocol', 'daily_writes', 'daily_reads', 'rw_ratio', 'intensity', 'endurance', 'est_remaining'];
@@ -75,6 +94,8 @@ export class WorkloadComponent implements OnInit, AfterViewInit, OnDestroy {
     isMobile: boolean = false;
 
     @ViewChildren(MatSort) sorts: QueryList<MatSort>;
+    private readonly historyPanel = viewChild<ElementRef<HTMLElement>>('historyPanel');
+    private readonly durationChanges = new Subject<string>();
     private readonly _unsubscribeAll: Subject<void>;
 
     constructor() {
@@ -82,6 +103,21 @@ export class WorkloadComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     ngOnInit(): void {
+        this.durationChanges
+            .pipe(
+                switchMap((duration) =>
+                    this._workloadService.getWorkloadData(duration).pipe(
+                        catchError(() => {
+                            this.durationFailed = true;
+                            this._changeDetectorRef.markForCheck();
+                            return EMPTY;
+                        })
+                    )
+                ),
+                takeUntil(this._unsubscribeAll)
+            )
+            .subscribe();
+
         this._mediaWatcherService.onMediaChange$.pipe(takeUntil(this._unsubscribeAll)).subscribe(({ matchingAliases }) => {
             this.isMobile = matchingAliases.includes('lt-md');
             this._changeDetectorRef.markForCheck();
@@ -104,6 +140,9 @@ export class WorkloadComponent implements OnInit, AfterViewInit, OnDestroy {
             if (data) {
                 const insights = Object.values(data);
                 this.spikeDevices = insights.filter((d) => d.spike?.detected);
+                if (!this.selectedDeviceId || !data[this.selectedDeviceId]) {
+                    this.selectedDeviceId = insights[0]?.device_id ?? null;
+                }
 
                 this.hostGroups = {};
                 for (const insight of insights) {
@@ -160,7 +199,14 @@ export class WorkloadComponent implements OnInit, AfterViewInit, OnDestroy {
 
     changeDuration(durationKey: string): void {
         this.durationKey = durationKey;
-        this._workloadService.getWorkloadData(durationKey).subscribe();
+        this.durationFailed = false;
+        this.durationChanges.next(durationKey);
+    }
+
+    selectHistory(deviceId: string, event: Event): void {
+        event.stopPropagation();
+        this.selectedDeviceId = deviceId;
+        this.historyPanel()?.nativeElement.focus();
     }
 
     navigateToDevice(deviceId: string): void {

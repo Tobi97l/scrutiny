@@ -48,3 +48,15 @@ export interface WorkloadResponseWrapper {
         workload: Record<string, WorkloadInsightModel>;
     };
 }
+
+export interface WorkloadInterval {
+    start: string;
+    end: string;
+    read_commands: number | null;
+    write_commands: number | null;
+}
+
+export interface WorkloadHistoryResponse {
+    success: boolean;
+    data: { history: WorkloadInterval[] };
+}

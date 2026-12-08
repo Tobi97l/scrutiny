@@ -302,7 +302,7 @@ paths:
       tags: [Devices]
       summary: Get workload insights
       parameters:
-        - $ref: "#/components/parameters/DurationKey"
+        - $ref: "#/components/parameters/WorkloadDurationKey"
       responses:
         "200":
           description: Workload insight data
@@ -321,6 +321,59 @@ paths:
                         additionalProperties:
                           $ref: "#/components/schemas/WorkloadInsight"
                 required: [success, data]
+        "500":
+          $ref: "#/components/responses/ErrorResponse"
+  /api/device/{id}/workload:
+    get:
+      tags: [Devices]
+      summary: Get read and write command history for a device
+      description: Counts are derived from differences between stored SMART command counters. Each difference is assigned to the interval of the later reading.
+      parameters:
+        - $ref: "#/components/parameters/DeviceId"
+        - $ref: "#/components/parameters/WorkloadDurationKey"
+      responses:
+        "200":
+          description: Ordered intervals, or an empty array when there are no comparable readings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required: [history]
+                    properties:
+                      history:
+                        type: array
+                        items:
+                          type: object
+                          required: [start, end, read_commands, write_commands]
+                          properties:
+                            start:
+                              type: string
+                              format: date-time
+                              description: Inclusive interval start.
+                            end:
+                              type: string
+                              format: date-time
+                              description: Exclusive interval end.
+                            read_commands:
+                              type: integer
+                              format: int64
+                              nullable: true
+                              description: Read commands observed, or null when no read difference is available.
+                            write_commands:
+                              type: integer
+                              format: int64
+                              nullable: true
+                              description: Write commands observed, or null when no write difference is available.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ErrorResponse"
   /api/hosts:
@@ -1648,6 +1701,13 @@ components:
         type: string
         default: week
       description: Repository-defined duration key such as `day`, `week`, `month`, `year`, or `forever`, depending on the route.
+    WorkloadDurationKey:
+      name: duration_key
+      in: query
+      schema:
+        type: string
+        enum: [hour, day, week, month, year, forever]
+        default: week
   responses:
     SuccessResponse:
       description: Generic success response
@@ -1898,7 +1958,11 @@ components:
       required: [success, data]
     CollectorSmartInfo:
       type: object
-      description: Collector SMART submission payload.
+      description: >-
+        Collector SMART submission payload from smartctl --xall --json.
+        The backend's custom decoder handles numbered SCSI keys
+        (scsi_self_test_N and scsi_sas_port_N with one phy_M object per PHY).
+        These keys are covered by additionalProperties.
       properties:
         json_format_version:
           type: array
@@ -2079,11 +2143,6 @@ components:
         seagate_farm_log:
           $ref: "#/components/schemas/SeagateFarmLog"
       additionalProperties: true
-      description: >-
-        smartctl --xall --json output. The numbered SCSI keys smartctl emits at the top level
-        (scsi_self_test_N, and scsi_sas_port_N holding one phy_M object per PHY) are collected
-        by the backend's custom decoder and so are covered by additionalProperties rather than
-        being listed here.
     DeviceDetailsResponse:
       type: object
       properties:

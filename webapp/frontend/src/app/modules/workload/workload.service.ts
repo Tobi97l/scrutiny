@@ -3,7 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { BehaviorSubject, Observable } from 'rxjs';
 import { map, tap } from 'rxjs/operators';
 import { getBasePath } from 'app/app.routing';
-import { WorkloadInsightModel, WorkloadResponseWrapper } from 'app/core/models/workload-insight-model';
+import { WorkloadHistoryResponse, WorkloadInsightModel, WorkloadInterval, WorkloadResponseWrapper } from 'app/core/models/workload-insight-model';
 
 @Injectable({
     providedIn: 'root',
@@ -35,5 +35,13 @@ export class WorkloadService {
                 this._data.next(response);
             })
         );
+    }
+
+    getWorkloadHistory(deviceId: string, durationKey: string): Observable<WorkloadInterval[]> {
+        return this._httpClient
+            .get<WorkloadHistoryResponse>(getBasePath() + '/api/device/' + encodeURIComponent(deviceId) + '/workload', {
+                params: { duration_key: durationKey },
+            })
+            .pipe(map((response) => response.data.history));
     }
 }

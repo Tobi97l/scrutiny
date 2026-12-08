@@ -24,12 +24,6 @@
         width: 80px;
     }
 
-    .duration-toggle {
-        .mat-button-toggle {
-            font-size: 12px;
-        }
-    }
-
     table {
         tr.mat-row {
             transition: background-color 0.15s ease;
@@ -45,6 +39,20 @@
 
         &:active {
             opacity: 0.8;
+        }
+    }
+}
+
+workload {
+    .workload-history-trigger[aria-pressed='true'] {
+        background-color: rgba(99, 102, 241, 0.14);
+        font-weight: 600;
+    }
+
+    @media (max-width: 480px) {
+        .duration-toggle .mat-button-toggle-label-content {
+            padding-inline: 8px;
+            font-size: 12px;
         }
     }
 }

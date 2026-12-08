@@ -11,7 +11,8 @@
 
                 <!-- Duration selector -->
                 <div class="flex items-center">
-                    <mat-button-toggle-group [value]="durationKey" (change)="changeDuration($event.value)" class="duration-toggle">
+                    <mat-button-toggle-group [value]="durationKey" (change)="changeDuration($event.value)" class="duration-toggle" aria-label="Workload period">
+                        <mat-button-toggle value="hour">Hour</mat-button-toggle>
                         <mat-button-toggle value="day">Day</mat-button-toggle>
                         <mat-button-toggle value="week">Week</mat-button-toggle>
                         <mat-button-toggle value="month">Month</mat-button-toggle>
@@ -20,6 +21,9 @@
                     </mat-button-toggle-group>
                 </div>
             </div>
+            @if (durationFailed) {
+            <p class="w-full px-4 text-warn" role="status">Could not update the workload summary for this period.</p>
+            }
 
             <!-- Spike alerts -->
             @if (spikeDevices.length > 0) {
@@ -95,6 +99,16 @@
                         }
                     </div>
                     }
+                    <button
+                        mat-button
+                        class="workload-history-trigger"
+                        type="button"
+                        [attr.aria-label]="'Show command history for ' + getDeviceDisplayTitle(row)"
+                        [attr.aria-pressed]="selectedDeviceId === row.device_id"
+                        (click)="selectHistory(row.device_id, $event)"
+                    >
+                        History
+                    </button>
                 </div>
                 } }
             </div>
@@ -110,8 +124,20 @@
                         <!-- Device column -->
                         <ng-container matColumnDef="device_wwn">
                             <th mat-header-cell *matHeaderCellDef mat-sort-header>Device</th>
-                            <td mat-cell *matCellDef="let row" class="cursor-pointer" (click)="navigateToDevice(row.device_id)" [matTooltip]="row.device_wwn">
-                                <span class="font-medium">{{ getDeviceDisplayTitle(row) }}</span>
+                            <td mat-cell *matCellDef="let row">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="font-medium" [matTooltip]="row.device_wwn">{{ getDeviceDisplayTitle(row) }}</span>
+                                    <button
+                                        mat-button
+                                        class="workload-history-trigger"
+                                        type="button"
+                                        [attr.aria-label]="'Show command history for ' + getDeviceDisplayTitle(row)"
+                                        [attr.aria-pressed]="selectedDeviceId === row.device_id"
+                                        (click)="selectHistory(row.device_id, $event)"
+                                    >
+                                        History
+                                    </button>
+                                </div>
                             </td>
                         </ng-container>
 
@@ -216,6 +242,11 @@
                 </div>
                 }
             </div>
+            }
+            @if (selectedDeviceId && workloadData[selectedDeviceId]; as device) {
+            <section #historyPanel class="w-full min-w-0 px-4 mb-6" tabindex="-1" aria-labelledby="workload-history-title">
+                <workload-history [deviceId]="device.device_id" [deviceTitle]="getDeviceDisplayTitle(device)" [durationKey]="durationKey" />
+            </section>
             }
         </div>
     </div>

@@ -127,7 +127,7 @@ func TestComputeWorkloadInsight_Scsi(t *testing.T) {
 	}
 
 	insight := &models.WorkloadInsight{}
-	repo.computeWorkloadInsight(insight, first, last, pkg.DeviceProtocolScsi, nil)
+	repo.computeWorkloadInsight(insight, first, last, pkg.DeviceProtocolScsi, nil, time.Hour)
 
 	require.NotEqual(t, "unknown", insight.Intensity)
 	require.Greater(t, insight.TotalWriteBytes, int64(0))

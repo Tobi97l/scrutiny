@@ -34,6 +34,7 @@ const (
 	DEFAULT_RETENTION_PERIOD_9_WEEKS_IN_SECONDS   = 5_443_200  // 60*60*24*7*9
 	DEFAULT_RETENTION_PERIOD_25_MONTHS_IN_SECONDS = 65_318_400 // 60*60*24*7*(52+52+4)
 
+	DURATION_KEY_HOUR    = "hour"
 	DURATION_KEY_DAY     = "day"
 	DURATION_KEY_WEEK    = "week"
 	DURATION_KEY_MONTH   = "month"
@@ -963,6 +964,8 @@ func (sr *scrutinyRepository) lookupBucketName(durationKey string) string {
 
 func (sr *scrutinyRepository) lookupDuration(durationKey string) []string {
 	switch durationKey {
+	case DURATION_KEY_HOUR:
+		return []string{"-1h", INFLUX_NOW}
 	case DURATION_KEY_DAY:
 		//data stored in the last day
 		return []string{INFLUX_DURATION_1_DAY, INFLUX_NOW}
@@ -995,6 +998,8 @@ func (sr *scrutinyRepository) lookupResolution(durationKey string) string {
 
 func (sr *scrutinyRepository) lookupNestedDurationKeys(durationKey string) []string {
 	switch durationKey {
+	case DURATION_KEY_HOUR:
+		return []string{DURATION_KEY_HOUR}
 	case DURATION_KEY_DAY:
 		//all data is stored in a single bucket, but we want a finer resolution
 		return []string{DURATION_KEY_DAY}

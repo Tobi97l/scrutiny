@@ -1,0 +1,46 @@
+<div class="bg-card shadow rounded-lg p-4 sm:p-6">
+    <div class="flex flex-wrap items-start justify-between gap-4 mb-4">
+        <div class="min-w-0">
+            <h3 id="workload-history-title" class="m-0">Read and write history</h3>
+            <div class="text-secondary break-words">{{ deviceTitle() }}</div>
+        </div>
+        @if (chart(); as result) {
+            <div class="text-sm">
+                <span class="text-secondary">Observed total</span>
+                <strong class="ml-2">{{ formatCount(result.totalCommands) }}</strong>
+            </div>
+        }
+    </div>
+    @if (history.isLoading()) {
+        <p class="my-4 text-secondary" role="status">Loading command history…</p>
+    } @else if (history.error()) {
+        <p class="my-4 text-warn" role="status">Could not load command history for this drive.</p>
+    } @else if (chart(); as result) {
+        <ul class="workload-history-legend text-sm">
+            <li class="workload-history-key workload-history-key--read">
+                {{ result.totalReads === null ? 'No read counts' : formatCount(result.totalReads) + ' read commands' }}
+            </li>
+            <li class="workload-history-key workload-history-key--write">
+                {{ result.totalWrites === null ? 'No write counts' : formatCount(result.totalWrites) + ' write commands' }}
+            </li>
+            <li class="workload-history-key workload-history-key--total">Observed total</li>
+        </ul>
+        <apx-chart
+            [series]="result.options.series"
+            [chart]="result.options.chart"
+            [colors]="result.options.colors"
+            [stroke]="result.options.stroke"
+            [markers]="result.options.markers"
+            [grid]="result.options.grid"
+            [plotOptions]="result.options.plotOptions"
+            [xaxis]="result.options.xaxis"
+            [yaxis]="result.options.yaxis"
+            [responsive]="result.options.responsive"
+            [tooltip]="result.options.tooltip"
+            [legend]="result.options.legend"
+        ></apx-chart>
+        <p class="mt-2 mb-0 text-secondary text-sm">Changes appear in the interval when they are recorded. Gaps in the bars indicate missing comparisons.</p>
+    } @else {
+        <p class="my-4 text-secondary" role="status">This period needs at least two comparable SMART command readings. The drive must report read or write command counters.</p>
+    }
+</div>
