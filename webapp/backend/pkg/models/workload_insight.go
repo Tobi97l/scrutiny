@@ -15,6 +15,7 @@ type WorkloadHistoryRange struct {
 type WorkloadInterval struct {
 	Start      time.Time `json:"start"`
 	End        time.Time `json:"end"`
+	Resolution string    `json:"resolution"`
 	Reads      *int64    `json:"read_commands"`
 	Writes     *int64    `json:"write_commands"`
 	ReadBytes  *int64    `json:"read_bytes"`

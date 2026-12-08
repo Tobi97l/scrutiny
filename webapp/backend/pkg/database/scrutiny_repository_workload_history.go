@@ -83,7 +83,7 @@ func (previous *workloadCounters) advance(current workloadCounters, multiplier i
 	return nil
 }
 
-func (sr *scrutinyRepository) GetWorkloadHistory(ctx context.Context, deviceID, durationKey string, detail *models.WorkloadHistoryRange) ([]models.WorkloadInterval, error) {
+func (sr *scrutinyRepository) GetWorkloadHistory(ctx context.Context, deviceID, durationKey string, location *time.Location, detail *models.WorkloadHistoryRange) ([]models.WorkloadInterval, error) {
 	device, predicate, err := sr.deviceHistoryFilter(ctx, deviceID)
 	if err != nil {
 		return nil, err
@@ -93,12 +93,16 @@ func (sr *scrutinyRepository) GetWorkloadHistory(ctx context.Context, deviceID, 
 		return []models.WorkloadInterval{}, nil
 	}
 	now := time.Now().UTC()
-	start := workloadHistoryStart(durationKey, now)
-	end, queryStart := now, start
+	start, end := workloadOverviewRange(durationKey, now.In(location))
+	queryStart := start
 	if detail != nil {
-		start, end, queryStart = detail.Start, detail.End, detail.BaselineStart
+		start, end, queryStart = detail.Start.In(location), detail.End.In(location), detail.BaselineStart
 	}
-	buckets := workloadHistoryBuckets(durationKey, queryStart, end, now, detail != nil)
+	observedUntil := now
+	if end.Before(observedUntil) {
+		observedUntil = end
+	}
+	buckets := workloadHistoryBuckets(durationKey, queryStart, observedUntil, now, detail != nil)
 	if len(buckets) == 0 {
 		return []models.WorkloadInterval{}, nil
 	}
@@ -135,7 +139,7 @@ func (sr *scrutinyRepository) GetWorkloadHistory(ctx context.Context, deviceID, 
 		samples = append(samples, sample)
 	}
 	sort.Slice(samples, func(i, j int) bool { return samples[i].at.Before(samples[j].at) })
-	return bucketWorkloadHistory(samples, durationKey, start, end, fields.bytesPerUnit), nil
+	return bucketWorkloadHistory(samples, durationKey, start, end, observedUntil, fields.bytesPerUnit), nil
 }
 
 func mergeWorkloadCounters(counters *workloadCounters, fields []string, values map[string]interface{}, tagged bool) {
@@ -201,7 +205,7 @@ func (sr *scrutinyRepository) buildWorkloadHistoryQuery(buckets []workloadHistor
 		sources = append(sources, name)
 		query = append(query,
 			fmt.Sprintf("%s = from(bucket: %q)", name, sr.lookupBucketName(bucket.key)),
-			fmt.Sprintf(`|> range(start: time(v: %q), stop: time(v: %q))`, bucket.start.Format(time.RFC3339Nano), bucket.end.Format(time.RFC3339Nano)),
+			fmt.Sprintf(`|> range(start: time(v: %q), stop: time(v: %q))`, bucket.start.UTC().Format(time.RFC3339Nano), bucket.end.UTC().Format(time.RFC3339Nano)),
 			`|> filter(fn: (r) => r._measurement == "smart")`,
 			"|> filter(fn: (r) => "+predicate+")",
 			"|> filter(fn: (r) => "+strings.Join(fieldFilters, " or ")+")",
@@ -237,19 +241,21 @@ func workloadMonthsBefore(now time.Time, months int) time.Time {
 	return first.AddDate(0, 0, min(now.Day(), daysInMonth)-1)
 }
 
-func bucketWorkloadHistory(samples []workloadHistorySample, durationKey string, start, stop time.Time, bytesPerUnit int64) []models.WorkloadInterval {
+func bucketWorkloadHistory(samples []workloadHistorySample, durationKey string, start, stop, observedUntil time.Time, bytesPerUnit int64) []models.WorkloadInterval {
 	if len(samples) < 2 {
 		return []models.WorkloadInterval{}
 	}
+	resolution := workloadHistoryResolution(durationKey, stop.Sub(samples[0].at))
 	if start.IsZero() {
-		start = samples[0].at
+		start = resolution.floor(samples[0].at.In(stop.Location()))
+		stop = resolution.ceil(stop)
 	}
-	bins := workloadHistoryIntervals(durationKey, start, stop)
+	bins := workloadHistoryIntervals(resolution, start, stop, observedUntil)
 	var reads, writes, readVolume, writeVolume workloadCounters
 	var index int
 	hasDifference := false
 	for _, sample := range samples {
-		if !sample.at.Before(stop) {
+		if !sample.at.Before(observedUntil) {
 			break
 		}
 		if sample.logicalBlockSize > 0 {
@@ -289,46 +295,4 @@ func addWorkloadDelta(total **int64, delta *int64) {
 	} else {
 		**total += min(*delta, math.MaxInt64-**total)
 	}
-}
-
-func workloadHistoryIntervals(durationKey string, start, stop time.Time) []models.WorkloadInterval {
-	step := 24 * time.Hour
-	months := 0
-	switch durationKey {
-	case DURATION_KEY_HOUR:
-		step = 5 * time.Minute
-	case DURATION_KEY_DAY:
-		step = time.Hour
-	case DURATION_KEY_YEAR:
-		months = 1
-	case DURATION_KEY_FOREVER:
-		switch {
-		case stop.Sub(start) <= time.Hour:
-			step = 5 * time.Minute
-		case stop.Sub(start) <= 24*time.Hour:
-			step = time.Hour
-		case stop.Sub(start) <= 31*24*time.Hour:
-		case stop.Sub(start) <= 366*24*time.Hour:
-			months = 1
-		default:
-			months = 12
-		}
-	}
-	var bins []models.WorkloadInterval
-	for at := start; at.Before(stop); {
-		end := at.Add(step)
-		if months > 0 {
-			month := time.Date(at.Year(), at.Month(), 1, 0, 0, 0, 0, time.UTC)
-			if months == 12 {
-				month = time.Date(at.Year(), time.January, 1, 0, 0, 0, 0, time.UTC)
-			}
-			end = month.AddDate(0, months, 0)
-		}
-		if end.After(stop) {
-			end = stop
-		}
-		bins = append(bins, models.WorkloadInterval{Start: at, End: end})
-		at = end
-	}
-	return bins
 }

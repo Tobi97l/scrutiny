@@ -43,6 +43,12 @@ func GetDeviceWorkload(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "Invalid workload duration"})
 		return
 	}
+	zone := c.DefaultQuery("timezone", "UTC")
+	location, err := time.LoadLocation(zone)
+	if err != nil || zone == "Local" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "Invalid workload timezone"})
+		return
+	}
 	detail, err := workloadDetailRange(c, durationKey)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
@@ -53,7 +59,7 @@ func GetDeviceWorkload(c *gin.Context) {
 	if err != nil {
 		return
 	}
-	history, err := deviceRepo.GetWorkloadHistory(c, device.DeviceID, durationKey, detail)
+	history, err := deviceRepo.GetWorkloadHistory(c, device.DeviceID, durationKey, location, detail)
 	if err != nil {
 		logger.Errorln("An error occurred while retrieving device workload history", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false})
@@ -73,17 +79,17 @@ func workloadDetailRange(c *gin.Context, durationKey string) (*models.WorkloadHi
 	case database.DURATION_KEY_HOUR:
 		maxSpan = time.Hour
 	case database.DURATION_KEY_DAY:
-		maxSpan = 24 * time.Hour
+		maxSpan = 26 * time.Hour // Local days can be longer when clocks move back.
 	case database.DURATION_KEY_MONTH:
-		maxSpan = 31 * 24 * time.Hour
+		maxSpan = 32 * 24 * time.Hour
 	case database.DURATION_KEY_YEAR:
-		maxSpan = 366 * 24 * time.Hour
+		maxSpan = 367 * 24 * time.Hour
 	default:
 		return nil, fmt.Errorf("invalid workload detail duration")
 	}
 	start, startErr := time.Parse(time.RFC3339Nano, query.Get("start"))
 	end, endErr := time.Parse(time.RFC3339Nano, query.Get("end"))
-	if startErr != nil || endErr != nil || start.Unix() < 0 || !end.After(start) || end.Sub(start) > maxSpan || end.After(time.Now()) {
+	if startErr != nil || endErr != nil || start.Unix() < 0 || !end.After(start) || end.Sub(start) > maxSpan || start.After(time.Now()) {
 		return nil, fmt.Errorf("invalid workload detail start or end")
 	}
 	baseline := start

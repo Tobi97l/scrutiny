@@ -332,6 +332,12 @@ paths:
         - $ref: "#/components/parameters/DeviceId"
         - $ref: "#/components/parameters/WorkloadDurationKey"
         - in: query
+          name: timezone
+          description: IANA time zone used to align bucket boundaries to local clock hours and calendar days.
+          schema:
+            type: string
+            default: UTC
+        - in: query
           name: start
           description: Inclusive start of a historical interval. Supply with end and select hour, day, month, or year for the detail resolution.
           schema:
@@ -368,7 +374,7 @@ paths:
                         type: array
                         items:
                           type: object
-                          required: [start, end, read_commands, write_commands, read_bytes, write_bytes]
+                          required: [start, end, resolution, read_commands, write_commands, read_bytes, write_bytes]
                           properties:
                             start:
                               type: string
@@ -377,7 +383,10 @@ paths:
                             end:
                               type: string
                               format: date-time
-                              description: Exclusive interval end.
+                              description: Exclusive interval end. The current interval may end after the last available reading.
+                            resolution:
+                              type: string
+                              enum: [five_minutes, hour, day, month, year]
                             read_commands:
                               type: integer
                               format: int64

@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { ApexOptions, NgApexchartsModule } from 'ng-apexcharts';
-import { WorkloadHistoryRange, WorkloadTimeRange } from 'app/core/models/workload-insight-model';
+import { WorkloadHistoryRange, WorkloadInterval, WorkloadResolution, WorkloadTimeRange } from 'app/core/models/workload-insight-model';
 import { FileSizePipe } from '../../shared/file-size.pipe';
 import { WorkloadService } from './workload.service';
 
@@ -16,19 +16,16 @@ interface WorkloadDetail {
     range: WorkloadHistoryRange;
 }
 
-const minute = 60_000;
-const hour = 60 * minute;
-const day = 24 * hour;
+const detailDurations: Partial<Record<WorkloadResolution, DetailDuration>> = { hour: 'hour', day: 'day', month: 'month', year: 'year' };
 const displayTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-
-function detailDuration(interval: WorkloadTimeRange): DetailDuration | null {
-    const span = Date.parse(interval.end) - Date.parse(interval.start);
-    if (span > 31 * day) return 'year';
-    if (span > day) return 'month';
-    if (span > hour) return 'day';
-    if (span > 5 * minute) return 'hour';
-    return null;
-}
+const displayTimeWithOffset = new Intl.DateTimeFormat(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZoneName: 'shortOffset',
+});
 
 @Component({
     selector: 'workload-history',
@@ -197,8 +194,8 @@ export class WorkloadHistoryComponent {
             });
         const measured = visible.filter((item) => item.total !== null);
         const total = measured.length ? measured.reduce((sum, item) => sum + item.total, 0) : null;
-        const openable = intervals.filter((interval) => detailDuration(interval) !== null);
-        const displaySlot = this.intervalDateFormatter(new Date(intervals[0].start), new Date(intervals.at(-1).end));
+        const openable = intervals.filter((interval) => detailDurations[interval.resolution]);
+        const displaySlot = this.intervalDateFormatter(intervals);
         const axisLabels = { formatter: (bytes: number) => this.formatBytes(Math.round(bytes)) };
         const yaxis: ApexOptions['yaxis'] = [
             { seriesName: measured.map((item) => item.barName), title: { text: 'Data per interval' }, min: 0, forceNiceScale: true, labels: axisLabels },
@@ -271,16 +268,26 @@ export class WorkloadHistoryComponent {
         return { options, visible, total, openable };
     });
 
-    private intervalDateFormatter(start: Date, stop: Date): Intl.DateTimeFormat {
-        const days = (stop.getTime() - start.getTime()) / day;
-        const dateOptions: Intl.DateTimeFormatOptions =
-            days <= 1
-                ? { hour: '2-digit', minute: '2-digit' }
-                : days <= 31
-                  ? { month: 'short', day: 'numeric' }
-                  : days <= 366
-                    ? { month: 'short', year: '2-digit' }
-                    : { year: 'numeric' };
+    private intervalDateFormatter(intervals: WorkloadInterval[]): Intl.DateTimeFormat {
+        const { resolution } = intervals[0];
+        let dateOptions: Intl.DateTimeFormatOptions;
+        switch (resolution) {
+            case 'five_minutes':
+            case 'hour': {
+                const startOffset = new Date(intervals[0].start).getTimezoneOffset();
+                const crossesClockChange = new Date(intervals.at(-1).end).getTimezoneOffset() !== startOffset;
+                dateOptions = { hour: '2-digit', minute: '2-digit', timeZoneName: crossesClockChange ? 'shortOffset' : undefined };
+                break;
+            }
+            case 'day':
+                dateOptions = { month: 'short', day: 'numeric' };
+                break;
+            case 'month':
+                dateOptions = { month: 'short', year: '2-digit' };
+                break;
+            default:
+                dateOptions = { year: 'numeric' };
+        }
         return new Intl.DateTimeFormat(undefined, dateOptions);
     }
 
@@ -293,8 +300,8 @@ export class WorkloadHistoryComponent {
         if (interval) this.openInterval(interval);
     }
 
-    private openInterval(interval: WorkloadTimeRange): void {
-        const durationKey = detailDuration(interval);
+    private openInterval(interval: WorkloadInterval): void {
+        const durationKey = detailDurations[interval.resolution];
         const baseline = this.overviewHistory.value()?.[0]?.start;
         if (!durationKey || !baseline) return;
         const { start, end } = interval;
@@ -306,7 +313,12 @@ export class WorkloadHistoryComponent {
     }
 
     formatRange(interval: WorkloadTimeRange): string {
-        return displayTime.formatRange(new Date(interval.start), new Date(interval.end));
+        const start = new Date(interval.start);
+        const end = new Date(interval.end);
+        if (start.getTimezoneOffset() !== end.getTimezoneOffset()) {
+            return `${displayTimeWithOffset.format(start)} – ${displayTimeWithOffset.format(end)}`;
+        }
+        return displayTime.formatRange(start, end);
     }
 
     formatBytes(value: number | null): string {

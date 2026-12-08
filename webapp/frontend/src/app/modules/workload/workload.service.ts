@@ -40,7 +40,7 @@ export class WorkloadService {
     getWorkloadHistory(deviceId: string, durationKey: string, range?: WorkloadHistoryRange): Observable<WorkloadInterval[]> {
         return this._httpClient
             .get<WorkloadHistoryResponse>(getBasePath() + '/api/device/' + encodeURIComponent(deviceId) + '/workload', {
-                params: { duration_key: durationKey, ...range },
+                params: { duration_key: durationKey, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', ...range },
             })
             .pipe(map((response) => response.data.history));
     }

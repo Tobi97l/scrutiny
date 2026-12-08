@@ -25,7 +25,8 @@ func TestWorkloadCommandBucketsKeepGapsAndMeasuredZeros(t *testing.T) {
 		{at: start.Add(time.Hour), reads: workloadCounters{nil, ptr(99)}},
 	}
 
-	bins := bucketWorkloadHistory(samples, DURATION_KEY_HOUR, start, start.Add(time.Hour), defaultWorkloadBlockSize)
+	stop := start.Add(time.Hour)
+	bins := bucketWorkloadHistory(samples, DURATION_KEY_HOUR, start, stop, stop, defaultWorkloadBlockSize)
 	require.Len(t, bins, 12)
 	require.Nil(t, bins[0].Reads) // First reading supplies the baseline.
 	require.Equal(t, start.Add(5*time.Minute), bins[1].Start)
@@ -39,28 +40,77 @@ func TestWorkloadCommandBucketsKeepGapsAndMeasuredZeros(t *testing.T) {
 }
 
 func TestWorkloadHistoryIntervals(t *testing.T) {
-	stop := time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 3, 31, 12, 37, 29, 0, time.UTC)
 	for _, tt := range []struct {
-		key   string
-		count int
-		width time.Duration
+		key        string
+		count      int
+		start, end string
 	}{
-		{DURATION_KEY_HOUR, 12, 5 * time.Minute},
-		{DURATION_KEY_DAY, 24, time.Hour},
-		{DURATION_KEY_WEEK, 7, 24 * time.Hour},
-		{DURATION_KEY_MONTH, 31, 24 * time.Hour},
-		{DURATION_KEY_YEAR, 13, 12 * time.Hour}, // Partial March, then calendar months.
+		{DURATION_KEY_HOUR, 12, "2026-03-31T11:40:00Z", "2026-03-31T12:40:00Z"},
+		{DURATION_KEY_DAY, 24, "2026-03-30T13:00:00Z", "2026-03-31T13:00:00Z"},
+		{DURATION_KEY_WEEK, 7, "2026-03-25T00:00:00Z", "2026-04-01T00:00:00Z"},
+		{DURATION_KEY_MONTH, 31, "2026-03-01T00:00:00Z", "2026-04-01T00:00:00Z"},
+		{DURATION_KEY_YEAR, 12, "2025-04-01T00:00:00Z", "2026-04-01T00:00:00Z"},
 	} {
 		t.Run(tt.key, func(t *testing.T) {
-			start := workloadHistoryStart(tt.key, stop)
-			bins := workloadHistoryIntervals(tt.key, start, stop)
+			start, stop := workloadOverviewRange(tt.key, now)
+			resolution := workloadHistoryResolution(tt.key, 0)
+			bins := workloadHistoryIntervals(resolution, start, stop, now)
 			require.Len(t, bins, tt.count)
-			require.Equal(t, start, bins[0].Start)
-			require.Equal(t, tt.width, bins[0].End.Sub(start))
-			require.Equal(t, stop, bins[len(bins)-1].End)
+			require.Equal(t, tt.start, bins[0].Start.Format(time.RFC3339))
+			require.Equal(t, tt.end, bins[len(bins)-1].End.Format(time.RFC3339))
+			require.Equal(t, string(resolution), bins[0].Resolution)
 		})
 	}
-	require.Equal(t, time.February, workloadHistoryStart(DURATION_KEY_MONTH, stop).Month())
+	require.Equal(t, time.February, workloadHistoryStart(DURATION_KEY_MONTH, now).Month())
+}
+
+func TestWorkloadLocalClockBoundaries(t *testing.T) {
+	kathmandu, err := time.LoadLocation("Asia/Kathmandu")
+	require.NoError(t, err)
+	now := time.Date(2026, 3, 31, 12, 37, 29, 0, kathmandu)
+	start, end := workloadOverviewRange(DURATION_KEY_DAY, now)
+	require.Equal(t, "2026-03-30T13:00:00+05:45", start.Format(time.RFC3339))
+	require.Equal(t, "2026-03-31T13:00:00+05:45", end.Format(time.RFC3339))
+
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		month time.Month
+		day   int
+		count int
+	}{
+		{time.March, 29, 23},
+		{time.October, 25, 25},
+	} {
+		start := time.Date(2026, tt.month, tt.day, 0, 0, 0, 0, berlin)
+		end := workloadDaily.next(start)
+		bins := workloadHistoryIntervals(workloadHourly, start, end, end)
+		require.Len(t, bins, tt.count)
+		for i, bin := range bins {
+			require.Equal(t, 0, bin.Start.Minute())
+			require.Equal(t, 0, bin.End.Minute())
+			if i > 0 {
+				require.Equal(t, bins[i-1].End, bin.Start)
+			}
+		}
+	}
+}
+
+func TestWorkloadCurrentBarOnlyUsesAvailableReadings(t *testing.T) {
+	start := time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC)
+	end, now := start.Add(time.Hour), start.Add(7*time.Minute)
+	before, current, future := int64(50), int64(57), int64(500)
+	samples := []workloadHistorySample{
+		{at: start.Add(-time.Minute), readVolume: workloadCounters{&before}},
+		{at: start.Add(6 * time.Minute), readVolume: workloadCounters{&current}},
+		{at: start.Add(8 * time.Minute), readVolume: workloadCounters{&future}},
+	}
+	bins := bucketWorkloadHistory(samples, DURATION_KEY_HOUR, start, end, now, 1)
+	require.Len(t, bins, 2)
+	require.Nil(t, bins[0].ReadBytes)
+	require.Equal(t, start.Add(10*time.Minute), bins[1].End)
+	require.Equal(t, [4]int64{0, 0, 7, 0}, workloadHistoryTotals(bins))
 }
 
 func TestWorkloadHistory_Integration(t *testing.T) {
@@ -114,7 +164,7 @@ func TestWorkloadHistory_Integration(t *testing.T) {
 		{DURATION_KEY_FOREVER, 220, 81},
 	} {
 		t.Run(tt.key, func(t *testing.T) {
-			history, err := repo.GetWorkloadHistory(ctx, id, tt.key, nil)
+			history, err := repo.GetWorkloadHistory(ctx, id, tt.key, time.UTC, nil)
 			require.NoError(t, err)
 			require.Equal(t, [4]int64{tt.readCount, tt.writeCount, tt.readCount * 4 * nvmeWorkloadUnitBytes, tt.writeCount * 3 * nvmeWorkloadUnitBytes}, workloadHistoryTotals(history))
 		})
@@ -142,7 +192,7 @@ func TestWorkloadHistory_Integration(t *testing.T) {
 				influxdb2.NewPoint("smart", tags, tt.fields(1000, 100), now.Add(-15*time.Minute)),
 				influxdb2.NewPoint("smart", tags, tt.fields(1250, 100), now.Add(-5*time.Minute)),
 			))
-			history, err := repo.GetWorkloadHistory(ctx, deviceID, DURATION_KEY_HOUR, nil)
+			history, err := repo.GetWorkloadHistory(ctx, deviceID, DURATION_KEY_HOUR, time.UTC, nil)
 			require.NoError(t, err)
 			require.Equal(t, [4]int64{0, 0, 250 * tt.unit, 0}, workloadHistoryTotals(history))
 			require.True(t, containsMeasuredZeroWrite(history), "a measured zero must be returned as a value")
@@ -151,7 +201,7 @@ func TestWorkloadHistory_Integration(t *testing.T) {
 
 	t.Run("historical bars use exact bounds and the parent baseline", func(t *testing.T) {
 		baseline := now.Add(-7 * 24 * time.Hour)
-		dayStart := now.Add(-4 * 24 * time.Hour)
+		dayStart := now.AddDate(0, 0, -4).Truncate(24 * time.Hour)
 		dayEnd := dayStart.Add(24 * time.Hour)
 		hourStart := dayStart.Add(2 * time.Hour)
 		hourEnd := hourStart.Add(time.Hour)
@@ -168,7 +218,7 @@ func TestWorkloadHistory_Integration(t *testing.T) {
 		assertDetail := func(key string, start, end time.Time, count int, reads, writes int64) {
 			t.Helper()
 			detail := &models.WorkloadHistoryRange{Start: start, End: end, BaselineStart: baseline}
-			intervals, err := repo.GetWorkloadHistory(ctx, id, key, detail)
+			intervals, err := repo.GetWorkloadHistory(ctx, id, key, time.UTC, detail)
 			require.NoError(t, err)
 			require.Len(t, intervals, count)
 			require.Equal(t, start, intervals[0].Start)
@@ -181,7 +231,7 @@ func TestWorkloadHistory_Integration(t *testing.T) {
 
 		oldStart := now.AddDate(-11, 0, -1)
 		archivedDetail := &models.WorkloadHistoryRange{Start: oldStart, End: oldStart.AddDate(1, 0, 0), BaselineStart: oldStart}
-		history, err := repo.GetWorkloadHistory(ctx, id, DURATION_KEY_YEAR, archivedDetail)
+		history, err := repo.GetWorkloadHistory(ctx, id, DURATION_KEY_YEAR, time.UTC, archivedDetail)
 		require.NoError(t, err)
 		require.Empty(t, history, "yearly snapshots cannot supply monthly detail")
 	})

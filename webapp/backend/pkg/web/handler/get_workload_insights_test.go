@@ -60,3 +60,20 @@ func TestWorkloadDetailRange(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkloadDetailRangeAcceptsClockAlignedBars(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tt := range []struct {
+		key        string
+		start, end string
+	}{
+		{database.DURATION_KEY_HOUR, now.Add(-15 * time.Minute).Format(time.RFC3339Nano), now.Add(15 * time.Minute).Format(time.RFC3339Nano)},
+		{database.DURATION_KEY_DAY, "2024-10-27T00:00:00+02:00", "2024-10-28T00:00:00+01:00"},
+	} {
+		values := url.Values{"start": {tt.start}, "end": {tt.end}}
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/?"+values.Encode(), nil)
+		_, err := workloadDetailRange(c, tt.key)
+		require.NoError(t, err)
+	}
+}

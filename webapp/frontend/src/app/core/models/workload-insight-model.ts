@@ -58,7 +58,10 @@ export interface WorkloadHistoryRange extends WorkloadTimeRange {
     baseline_start: string;
 }
 
+export type WorkloadResolution = 'five_minutes' | 'hour' | 'day' | 'month' | 'year';
+
 export interface WorkloadInterval extends WorkloadTimeRange {
+    resolution: WorkloadResolution;
     read_commands: number | null;
     write_commands: number | null;
     read_bytes: number | null;
