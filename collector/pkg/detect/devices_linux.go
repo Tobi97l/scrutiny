@@ -2,12 +2,13 @@ package detect
 
 import (
 	"fmt"
-	"github.com/analogj/scrutiny/collector/pkg/common/shell"
-	"github.com/analogj/scrutiny/collector/pkg/models"
-	"github.com/jaypipes/ghw"
 	"io/ioutil"
 	"path/filepath"
 	"strings"
+
+	"github.com/analogj/scrutiny/collector/pkg/common/shell"
+	"github.com/analogj/scrutiny/collector/pkg/models"
+	"github.com/jaypipes/ghw"
 )
 
 func DevicePrefix() string {
@@ -16,8 +17,7 @@ func DevicePrefix() string {
 
 func (d *Detect) Start() ([]models.Device, error) {
 	d.Shell = shell.Create()
-	// call the base/common functionality to get a list of devices
-	detectedDevices, err := d.SmartctlScan()
+	detectedDevices, err := d.scanSelectedDevices()
 	if err != nil {
 		return nil, err
 	}

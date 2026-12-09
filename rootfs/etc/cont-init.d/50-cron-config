@@ -14,6 +14,16 @@ COLLECTOR_CRON_SCHEDULE=${COLLECTOR_CRON_SCHEDULE:-"0 0 * * *"}
 # replace placeholder with correct value
 sed -i 's|{COLLECTOR_CRON_SCHEDULE}|'"${COLLECTOR_CRON_SCHEDULE}"'|g' /etc/cron.d/scrutiny
 
+# A second schedule moves HDDs out of the regular and startup collections.
+if [ -n "${COLLECTOR_HDD_CRON_SCHEDULE:-}" ]; then
+    [[ "${COLLECTOR_HDD_CRON_SCHEDULE}" == \"*\" || "${COLLECTOR_HDD_CRON_SCHEDULE}" == \'*\' ]] && COLLECTOR_HDD_CRON_SCHEDULE="${COLLECTOR_HDD_CRON_SCHEDULE:1:-1}"
+    sed -i -e 's|{COLLECTOR_DEVICE_SELECTION}|--device-selection=ssd|g' \
+        -e 's|{COLLECTOR_HDD_CRON_SCHEDULE}|'"${COLLECTOR_HDD_CRON_SCHEDULE}"'|g' /etc/cron.d/scrutiny
+else
+    sed -i -e 's| {COLLECTOR_DEVICE_SELECTION}||g' \
+        -e '/^{COLLECTOR_HDD_CRON_SCHEDULE}/d' /etc/cron.d/scrutiny
+fi
+
 # ZFS Collector cron schedule (disabled by default - requires zpool command)
 COLLECTOR_ZFS_CRON_SCHEDULE=${COLLECTOR_ZFS_CRON_SCHEDULE:-""}
 

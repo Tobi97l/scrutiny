@@ -31,6 +31,20 @@ The omnibus template (`scrutiny-omnibus.xml`) is the easiest way to get started.
 3. Select "Device" and enter the path to each drive you want to monitor (e.g. `/dev/sda`, `/dev/sdb`)
 4. For NVMe drives, add both the controller (`/dev/nvme0`) and namespace (`/dev/nvme0n1`)
 
+#### Collect SSDs and HDDs on different schedules
+
+In the Omnibus container, set `COLLECTOR_HDD_CRON_SCHEDULE` to enable separate SMART schedules. For example, edit the existing Cron Schedule and add the HDD schedule and timezone as container variables:
+
+| Variable | Example value | Collection |
+|----------|---------------|------------|
+| `COLLECTOR_CRON_SCHEDULE` | `*/5 * * * *` | Direct SSDs every five minutes |
+| `COLLECTOR_HDD_CRON_SCHEDULE` | `0 4 * * *` | HDDs and other devices Linux cannot identify as direct SSDs, daily at 04:00 |
+| `TZ` | `Europe/Berlin` | Local time for both schedules |
+
+The SSD collector reads Linux device metadata before running SMART commands. An enabled startup collection also runs only for SSDs in this mode. With an empty HDD schedule, the regular and startup collections cover all devices as before.
+
+The Workload charts use these SMART samples. Daily HDD collection gives you daily changes, with gaps in views that need more frequent readings.
+
 ### Hub/Spoke (Advanced)
 
 For distributed deployments, separate templates are available:

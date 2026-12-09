@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -110,6 +111,10 @@ OPTIONS:
 				Name:  "run",
 				Usage: "Run the scrutiny smartctl metrics collector",
 				Action: func(c *cli.Context) error {
+					deviceSelection := c.String("device-selection")
+					if deviceSelection != "" && (runtime.GOOS != "linux" || (deviceSelection != "ssd" && deviceSelection != "hdd")) {
+						return fmt.Errorf("--device-selection must be ssd or hdd and is only supported on Linux")
+					}
 					if c.IsSet("config") {
 						err = config.ReadConfig(c.String("config"), bootstrapLogger) // Find and read the config file
 						if err != nil {                                              // Handle errors reading the config file
@@ -184,6 +189,7 @@ OPTIONS:
 					if err != nil {
 						return err
 					}
+					metricCollector.DeviceSelection = deviceSelection
 
 					cronSchedule := config.GetString("cron.schedule")
 					if cronSchedule == "" {
@@ -265,6 +271,10 @@ OPTIONS:
 					&cli.StringFlag{
 						Name:  "cron-schedule",
 						Usage: "Cron expression for scheduled collection (e.g. \"0 * * * *\"). Pass --cron-schedule= to run once regardless of environment or config.",
+					},
+					&cli.StringFlag{
+						Name:  "device-selection",
+						Usage: "On Linux, use ssd for direct devices known to be non-rotating, or hdd for all remaining devices",
 					},
 
 					&cli.BoolFlag{

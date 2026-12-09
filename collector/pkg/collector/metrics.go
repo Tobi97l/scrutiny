@@ -34,8 +34,9 @@ var lowPowerSkipPattern = regexp.MustCompile(`Device is in (\S+) mode, exit\(\d+
 type MetricsCollector struct {
 	config config.Interface
 	BaseCollector
-	apiEndpoint *url.URL
-	shell       shell.Interface
+	DeviceSelection string
+	apiEndpoint     *url.URL
+	shell           shell.Interface
 }
 
 func CreateMetricsCollector(appConfig config.Interface, logger *logrus.Entry, apiEndpoint string) (MetricsCollector, error) {
@@ -69,13 +70,18 @@ func (mc *MetricsCollector) Run() error {
 	deviceRespWrapper := new(models.DeviceWrapper)
 
 	deviceDetector := detect.Detect{
-		Logger: mc.logger,
-		Config: mc.config,
+		Logger:          mc.logger,
+		Config:          mc.config,
+		DeviceSelection: mc.DeviceSelection,
 	}
 	rawDetectedStorageDevices, err := deviceDetector.Start()
 	if err != nil {
 		mc.ReportScanError("scan", err.Error(), "")
 		return err
+	}
+	if mc.DeviceSelection != "" && len(rawDetectedStorageDevices) == 0 {
+		mc.logger.Infof("No devices for %s collection", mc.DeviceSelection)
+		return nil
 	}
 
 	mc.logger.Infoln("Sending detected devices to API, for filtering & validation")

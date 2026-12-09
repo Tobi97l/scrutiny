@@ -42,6 +42,7 @@ services=(
 run_service() {
     local service="$1" binary="$2" cron_var="$3" cron_value="$4" startup_var="$5" startup_set="$6" startup_value="$7"
     local marker_present="${8:-no}"
+    local hdd_schedule="${9:-}"
     local sandbox stub script output status
 
     sandbox="$(mktemp -d "${test_root}/sandbox.XXXXXX")"
@@ -80,7 +81,7 @@ run_service() {
         touch "${sandbox}/${marker}"
     fi
 
-    local -a env_args=("PATH=${stub}:${PATH}" "${cron_var}=${cron_value}")
+    local -a env_args=("PATH=${stub}:${PATH}" "${cron_var}=${cron_value}" "COLLECTOR_HDD_CRON_SCHEDULE=${hdd_schedule}")
     if [[ "$startup_set" == "set" ]]; then
         env_args+=("${startup_var}=${startup_value}")
         set +e
@@ -100,6 +101,9 @@ run_service() {
         local expected=$'run'
         if [[ "$binary" == "scrutiny-collector-metrics" ]]; then
             expected+=$'\n--cron-schedule='
+            if [[ -n "$hdd_schedule" ]]; then
+                expected+=$'\n--device-selection=ssd'
+            fi
         fi
         [[ "$(cat "${sandbox}/collector-ran")" == "$expected" ]] \
             || fail "${service} used incorrect one-shot arguments"
@@ -165,4 +169,26 @@ for descriptor in "${services[@]}"; do
     echo "ok: ${service}"
 done
 
-echo "PASS: all six omnibus run-once services honor an explicit *_RUN_STARTUP=false"
+assert_outcome ran \
+    "$(run_service collector-once scrutiny-collector-metrics COLLECTOR_CRON_SCHEDULE '*/5 * * * *' COLLECTOR_RUN_STARTUP set true no '0 4 * * *')" \
+    "SMART startup collects SSDs only when HDDs have their own schedule"
+
+render_cron() {
+    local sandbox
+    sandbox="$(mktemp -d "${test_root}/cron.XXXXXX")"
+    cp "${repo_root}"/rootfs/etc/cron.d/scrutiny* "$sandbox"
+    sed -e "s|/env.sh|${sandbox}/env.sh|g" -e "s|/etc/cron.d/|${sandbox}/|g" \
+        "${repo_root}/rootfs/etc/cont-init.d/50-cron-config" > "${sandbox}/render"
+    COLLECTOR_CRON_SCHEDULE='*/5 * * * *' COLLECTOR_HDD_CRON_SCHEDULE="$1" bash "${sandbox}/render"
+    cat "${sandbox}/scrutiny"
+}
+
+split_cron="$(render_cron '"0 4 * * *"')"
+grep -qE '^\*/5 \* \* \* \* root .*--device-selection=ssd ' <<< "$split_cron" || fail "SSD cron schedule"
+grep -qE '^0 4 \* \* \* root .*--device-selection=hdd ' <<< "$split_cron" || fail "HDD cron schedule"
+default_cron="$(render_cron '')"
+if grep -Eq 'COLLECTOR_DEVICE_SELECTION|\{COLLECTOR_HDD_CRON_SCHEDULE\}|--device-selection=' <<< "$default_cron"; then
+    fail "the regular cron schedule must cover all drives when the HDD schedule is empty"
+fi
+
+echo "PASS: startup gates and split SMART schedules"

@@ -21,9 +21,10 @@ import (
 )
 
 type Detect struct {
-	Logger *logrus.Entry
-	Config config.Interface
-	Shell  shell.Interface
+	Logger          *logrus.Entry
+	Config          config.Interface
+	Shell           shell.Interface
+	DeviceSelection string
 
 	// blockWWNFallback replaces the platform wwnFallback in tests; nil uses wwnFallback.
 	blockWWNFallback func(*models.Device)
